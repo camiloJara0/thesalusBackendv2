@@ -6,6 +6,8 @@ use App\Models\Insumo;
 use App\Models\Tipo_equipo;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use League\Csv\Reader;
 use Illuminate\Support\Facades\Log;
 
@@ -216,6 +218,147 @@ class InsumoController extends Controller
             'message' => 'Insumo actualizado correctamente',
             'data' => $insumo
         ], 200);
+    }
+
+    /**
+     * HOJA DE VIDA DE EQUIPOS — sube el documento (PDF/imagen) a S3 y guarda
+     * la URL pública en `info_equipos.url_hoja_vida`.
+     *
+     * POST /v1/insumos/{id}/hojaVida  (multipart: archivo)
+     * Solo aplica a insumos de categoría 'Equipos médicos' (info_equipos).
+     * Al reemplazar, el documento anterior se elimina del bucket.
+     */
+    public function subirHojaVida(Request $request, Insumo $insumo)
+    {
+        $request->validate([
+            'archivo' => 'required|file|mimes:pdf,jpg,jpeg,png|max:10240',
+        ]);
+
+        if ($insumo->categoria !== 'Equipos médicos') {
+            return response()->json([
+                'success' => false,
+                'message' => 'La hoja de vida solo aplica a insumos de tipo equipo médico',
+            ], 422);
+        }
+
+        $infoEquipo = $insumo->infoEquipo;
+        if (!$infoEquipo) {
+            return response()->json([
+                'success' => false,
+                'message' => 'El equipo no tiene información registrada (info_equipos)',
+            ], 404);
+        }
+
+        try {
+            $archivo = $request->file('archivo');
+            $carpeta = 'hojas-vida/'.$insumo->id;
+            $nombre = 'hoja-vida-'.$insumo->id.'-'.Str::random(6).'.'.strtolower($archivo->getClientOriginalExtension() ?: 'pdf');
+
+            // Reemplazo: elimina el documento anterior del bucket
+            if (!empty($infoEquipo->url_hoja_vida)) {
+                $claveAnterior = parse_url($infoEquipo->url_hoja_vida, PHP_URL_PATH);
+                if ($claveAnterior) {
+                    Storage::disk('s3')->delete(ltrim($claveAnterior, '/'));
+                }
+            }
+
+            $ruta = $archivo->storeAs($carpeta, $nombre, 's3');
+            $url = Storage::disk('s3')->url($ruta);
+
+            $infoEquipo->url_hoja_vida = $url;
+            $infoEquipo->save();
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Hoja de vida cargada correctamente',
+                'data' => [
+                    'url_hoja_vida' => $url,
+                ],
+            ], 201);
+        } catch (\Exception $e) {
+            Log::error('Error al subir hoja de vida del equipo', ['exception' => $e]);
+            return response()->json([
+                'success' => false,
+                'message' => 'No se pudo subir la hoja de vida',
+            ], 500);
+        }
+    }
+
+    /**
+     * Descarga la hoja de vida desde S3 (bucket privado: el streaming pasa
+     * por el backend autenticado; la URL pública no es accesible).
+     * GET /v1/insumos/{insumo}/hojaVida/descargar
+     */
+    public function descargarHojaVida(Insumo $insumo)
+    {
+        if ($insumo->categoria !== 'Equipos médicos' || !$insumo->infoEquipo || empty($insumo->infoEquipo->url_hoja_vida)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'El equipo no tiene hoja de vida cargada',
+            ], 404);
+        }
+
+        try {
+            $clave = ltrim(parse_url($insumo->infoEquipo->url_hoja_vida, PHP_URL_PATH) ?? '', '/');
+            if (!$clave || !Storage::disk('s3')->exists($clave)) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'El archivo no existe en el repositorio',
+                ], 404);
+            }
+
+            $contenido = Storage::disk('s3')->get($clave);
+            $nombre = 'Hoja_de_vida_' . preg_replace('/[^A-Za-z0-9_-]+/', '_', $insumo->nombre) . '.' . pathinfo($clave, PATHINFO_EXTENSION);
+
+            return response($contenido, 200, [
+                'Content-Type' => Storage::disk('s3')->mimeType($clave) ?: 'application/octet-stream',
+                'Content-Disposition' => 'attachment; filename="' . $nombre . '"',
+            ]);
+        } catch (\Exception $e) {
+            Log::error('Error al descargar hoja de vida', ['exception' => $e]);
+            return response()->json([
+                'success' => false,
+                'message' => 'No se pudo descargar la hoja de vida',
+            ], 500);
+        }
+    }
+
+    /**
+     * Elimina la hoja de vida del equipo (bucket S3 + referencia).
+     * DELETE /v1/insumos/{id}/hojaVida
+     */
+    public function eliminarHojaVida(Insumo $insumo)
+    {
+        if ($insumo->categoria !== 'Equipos médicos' || !$insumo->infoEquipo) {
+            return response()->json([
+                'success' => false,
+                'message' => 'La hoja de vida solo aplica a insumos de tipo equipo médico',
+            ], 422);
+        }
+
+        try {
+            $infoEquipo = $insumo->infoEquipo;
+
+            if (!empty($infoEquipo->url_hoja_vida)) {
+                $clave = parse_url($infoEquipo->url_hoja_vida, PHP_URL_PATH);
+                if ($clave) {
+                    Storage::disk('s3')->delete(ltrim($clave, '/'));
+                }
+                $infoEquipo->url_hoja_vida = null;
+                $infoEquipo->save();
+            }
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Hoja de vida eliminada',
+            ]);
+        } catch (\Exception $e) {
+            Log::error('Error al eliminar hoja de vida del equipo', ['exception' => $e]);
+            return response()->json([
+                'success' => false,
+                'message' => 'No se pudo eliminar la hoja de vida',
+            ], 500);
+        }
     }
 
     public function importar(Request $request)

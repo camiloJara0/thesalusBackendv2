@@ -420,27 +420,32 @@ class PacienteController extends Controller
         DB::beginTransaction();
 
         try {
+            $info = $request->info_usuario;
+
+            // Registro rápido: los campos no obligatorios llegan como null
+            // (columnas de informacion_users nullable) o con '' en las
+            // columnas NOT NULL de pacientes.
             $informacionUser = InformacionUser::create([
-                'name' => $request->info_usuario['name'],
-                'No_document' => $request->info_usuario['No_document'],
-                'type_doc' => $request->info_usuario['type_doc'],
-                'celular' => $request->info_usuario['celular'],
-                'telefono' => $request->info_usuario['telefono'],
-                'nacimiento' => $request->info_usuario['nacimiento'],
-                'direccion' => $request->info_usuario['direccion'],
-                'municipio' => $request->info_usuario['municipio'],
-                'departamento' => $request->info_usuario['departamento'],
-                'barrio' => $request->info_usuario['barrio'],
-                'zona' => $request->info_usuario['zona'],
+                'name' => $info['name'],
+                'No_document' => $info['No_document'],
+                'type_doc' => $info['type_doc'],
+                'celular' => $info['celular'],
+                'telefono' => $info['telefono'] ?? null,
+                'nacimiento' => $info['nacimiento'] ?? null,
+                'direccion' => $info['direccion'] ?? null,
+                'municipio' => $info['municipio'] ?? null,
+                'departamento' => $info['departamento'] ?? null,
+                'barrio' => $info['barrio'] ?? null,
+                'zona' => $info['zona'] ?? null,
             ]);
 
             $paciente = new Paciente();
             $paciente->id_infoUsuario = $informacionUser->id;
             $paciente->id_eps = $request->id_eps;
-            $paciente->genero = $request->genero;
-            $paciente->sexo = $request->sexo;
-            $paciente->regimen = $request->regimen;
-            $paciente->vulnerabilidad = $request->vulnerabilidad;
+            $paciente->genero = $request->genero ?? '';
+            $paciente->sexo = $request->sexo ?? '';
+            $paciente->regimen = $request->regimen ?? '';
+            $paciente->vulnerabilidad = $request->vulnerabilidad ?? '';
             $paciente->save();
 
             $idsEnviados = collect($data['plan_manejo_procedimientos'] ?? [])->pluck('id')->filter()->toArray();

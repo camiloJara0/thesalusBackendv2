@@ -26,6 +26,12 @@ class Kernel extends ConsoleKernel
 
         // Consolida metricas diarias de la API desde cache
         $schedule->command('metricas:flush')->dailyAt('00:05');
+
+        // FASE 3: conciliación nocturna del modelo híbrido. La doble escritura
+        // hace la réplica en línea; esta ejecución idempotente cierra cualquier
+        // hueco (fallas de réplica o escrituras legacy sin hook) y reporta paridad.
+        $schedule->command('historia:migrar --chunk=1000')->dailyAt('00:15');
+        $schedule->command('historia:migrar --conciliar')->dailyAt('00:20');
     }
 
     /**

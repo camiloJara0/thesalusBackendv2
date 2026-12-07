@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Plan_manejo_procedimiento;
 use App\Models\Cita;
 use Illuminate\Http\Request;
+use App\Services\Clinica\AtencionEscritor;
 
 class PlanManejoProcedimientoController extends Controller
 {
@@ -37,6 +38,11 @@ class PlanManejoProcedimientoController extends Controller
         $plan_manejo_procedimiento->procedimiento = $request->procedimiento;
         $plan_manejo_procedimiento->dias_asignados = $request->dias_asignados;
         $plan_manejo_procedimiento->save();
+
+        // FASE 3: doble escritura (detalle 'procedimientos' de la atención)
+        if ($plan_manejo_procedimiento->id_analisis) {
+            app(AtencionEscritor::class)->replicar((int) $plan_manejo_procedimiento->id_analisis, 'sincronizar');
+        }
 
         // Respuesta
         return response()->json([
@@ -73,6 +79,11 @@ class PlanManejoProcedimientoController extends Controller
             $plan_manejo_procedimiento->codigo = $request->codigo;
             $plan_manejo_procedimiento->dias_asignados = $request->dias_asignados;
             $plan_manejo_procedimiento->save();
+
+            // FASE 3: doble escritura (detalle 'procedimientos' editado → sincronizar)
+            if ($plan_manejo_procedimiento->id_analisis) {
+                app(AtencionEscritor::class)->replicar((int) $plan_manejo_procedimiento->id_analisis, 'sincronizar');
+            }
         }
 
         // Respuesta

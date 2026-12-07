@@ -8,6 +8,7 @@ use App\Http\Requests\UpdateAnalisisRequest;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Http\Request;
+use App\Services\Clinica\AtencionEscritor;
 
 class AnalisisController extends Controller
 {
@@ -45,21 +46,24 @@ class AnalisisController extends Controller
     public function store(StoreAnalisisRequest $request)
     {
         // Crear el registro campo por campo
-        $analisis = new Analisis();
-        $analisis->id_historia = $request->id_historia;
-        $analisis->id_medico = $request->id_medico;
-        $analisis->analisis = $request->analisis;
-        $analisis->observacion = $request->observacion;
-        $analisis->motivo = $request->motivo;
-        $analisis->tipoAnalisis = $request->tipoAnalisis;
-        $analisis->tratamiento = $request->tratamiento;
-        $analisis->save();
+        // $analisis = new Analisis();
+        // $analisis->id_historia = $request->id_historia;
+        // $analisis->id_medico = $request->id_medico;
+        // $analisis->analisis = $request->analisis;
+        // $analisis->observacion = $request->observacion;
+        // $analisis->motivo = $request->motivo;
+        // $analisis->tipoAnalisis = $request->tipoAnalisis;
+        // $analisis->tratamiento = $request->tratamiento;
+        // $analisis->save();
+
+        // FASE 3: doble escritura al modelo híbrido (atenciones)
+        // app(AtencionEscritor::class)->replicar($analisis->id, 'crear');
 
         // Respuesta
-        return response()->json([
-            'message' => 'Análisis registrado exitosamente.',
-            'data' => $analisis
-        ], 201);
+        // return response()->json([
+        //     'message' => 'Análisis registrado exitosamente.',
+        //     'data' => $analisis
+        // ], 201);
 
     }
 
@@ -91,6 +95,9 @@ class AnalisisController extends Controller
             $analisis->tipoAnalisis = $request->tipoAnalisis;
             $analisis->tratamiento = $request->tratamiento;
             $analisis->save();
+
+            // FASE 3: doble escritura (sincronización con diff de revisión)
+            app(AtencionEscritor::class)->replicar($analisis->id, 'sincronizar');
         }
 
         // Respuesta
@@ -119,6 +126,20 @@ class AnalisisController extends Controller
         DB::beginTransaction();
 
         try {
+            // REGLA: una cita NO puede quedar 'Realizada' sin el análisis que
+            // la justifica. La FK citas.id_analisis es ON DELETE SET NULL:
+            // al eliminar el análisis, la cita vinculada debe volver a
+            // 'Inactiva' (pendiente) y auditar la reversión.
+            Cita::where('id_analisis', $analisis->id)
+                ->where('estado', 'Realizada')
+                ->get()
+                ->each(function ($cita) {
+                    $cita->estado = 'Inactiva';
+                    $cita->id_analisis = null;
+                    $cita->save();
+                    CitaAuditoria::registrar($cita, 'cancelada', 'Realizada', 'Inactiva', 'Análisis eliminado: la cita vuelve a pendiente');
+                });
+
             $analisis->diagnosticos()->delete();
             $analisis->enfermedad()->delete();
             $analisis->examenFisico()->delete();
@@ -127,6 +148,9 @@ class AnalisisController extends Controller
             $analisis->nota()->delete();
             $analisis->terapia()->delete();
             $analisis->delete();
+
+            // FASE 3: doble escritura (registro eliminado → anular atención)
+            app(AtencionEscritor::class)->replicar($analisis->id, 'anular');
 
             DB::commit();
 

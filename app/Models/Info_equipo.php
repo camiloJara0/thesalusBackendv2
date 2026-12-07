@@ -16,5 +16,6 @@ class Info_equipo extends Model
         'registro_sanitario',
         'tipo_equipo_id',
         'inventario_id',
+        'url_hoja_vida'
     ];
 }

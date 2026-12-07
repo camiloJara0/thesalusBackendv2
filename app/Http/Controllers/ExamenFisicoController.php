@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Examen_fisico;
 use Illuminate\Http\Request;
+use App\Services\Clinica\AtencionEscritor;
 
 class ExamenFisicoController extends Controller
 {
@@ -38,12 +39,16 @@ class ExamenFisicoController extends Controller
         $examen_fisico->id_analisis = $request->id_analisis;
         $examen_fisico->save();
 
+        // FASE 3: doble escritura (examen físico editado → sincronizar con diff)
+        if ($examen_fisico->id_analisis) {
+            app(AtencionEscritor::class)->replicar((int) $examen_fisico->id_analisis, 'sincronizar');
+        }
+
         // Respuesta
         return response()->json([
-            'message' => 'Examen físico registrado exitosamente.',
+            'message' => 'Examen f��sico registrado exitosamente.',
             'data' => $examen_fisico
         ], 201);
-
     }
 
     /**
@@ -73,11 +78,17 @@ class ExamenFisicoController extends Controller
         $examen_fisico->id_analisis = $request->id_analisis;
         $examen_fisico->save();
 
+        // FASE 3: doble escritura (examen físico → valores de la atención)
+        if ($examen_fisico->id_analisis) {
+            app(AtencionEscritor::class)->replicar((int) $examen_fisico->id_analisis, 'sincronizar');
+        }
+
         // Respuesta
         return response()->json([
-            'message' => 'Examen físico registrado exitosamente.',
+            'message' => 'Examen f��sico registrado exitosamente.',
             'data' => $examen_fisico
         ], 201);
+
     }
 
     /**

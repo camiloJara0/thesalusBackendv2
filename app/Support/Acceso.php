@@ -142,6 +142,84 @@ class Acceso
             ->exists();
     }
 
+    /**
+     * SEGURIDAD DE AUTORÍA (incidente nov-2026: registro clínico asociado al
+     * profesional equivocado). Resuelve el id_medico de una escritura clínica:
+     *
+     *  - Profesional: SIEMPRE su propio id resuelto de Auth::user() (BD), sin
+     *    importar lo que declare el frontend; si el frontend envía otro valor
+     *    se registra la discrepancia (pista de auditoría).
+     *  - Admin/SuperAdmin: puede indicar el profesional explícito (se valida
+     *    existencia); sin valor válido cae a su propio id (Admin con vinculación)
+     *    o null (el controlador decide el error).
+     */
+    public static function idMedicoRegistro($solicitado = null): ?int
+    {
+        if (self::esProfesional()) {
+            $propio = self::idProfesional();
+
+            if ($solicitado && $propio && (int) $solicitado !== $propio) {
+                \Log::warning('Registro clínico: el frontend envió un id_medico distinto al usuario autenticado; se usa el id autenticado', [
+                    'id_medico_solicitado' => (int) $solicitado,
+                    'id_medico_autenticado' => $propio,
+                    'usuario_id' => self::$usuarioId,
+                ]);
+            }
+
+            return $propio;
+        }
+
+        if ($solicitado) {
+            $existe = DB::table('profesionals')->where('id', (int) $solicitado)->exists();
+            if (!$existe) {
+                \Log::warning('Registro clínico: id_medico inexistente enviado por el frontend', [
+                    'id_medico_solicitado' => (int) $solicitado,
+                    'usuario_id' => self::$usuarioId,
+                ]);
+                return null;
+            }
+            return (int) $solicitado;
+        }
+
+        return self::idProfesional();
+    }
+
+    /**
+     * Autoría de la cita: un Profesional SOLO puede atender citas asignadas a
+     * su propio id_medico. Admin/SuperAdmin pueden atender cualquier cita.
+     * Sin cita ($idCita null) no hay nada que validar → true.
+     */
+    public static function puedeAtenderCita($idCita, ?int $idPaciente = null): bool
+    {
+        if ($idCita === null || (int) $idCita <= 0) {
+            return true;
+        }
+
+        if (self::puedeVerTodosPacientes()) {
+            return true;
+        }
+
+        $idMedico = self::idProfesional();
+
+        if ($idMedico === null) {
+            return false;
+        }
+
+        $consulta = Cita::where('id', (int) $idCita);
+
+        if ($idPaciente && $idPaciente > 0) {
+            $consulta->where('id_paciente', $idPaciente);
+        }
+
+        $cita = $consulta->first();
+
+        if (!$cita) {
+            return false;
+        }
+
+        return (int) $cita->id_medico === $idMedico;
+    }
+
     public static function sanitizarFiltrosExport(array $filtros): ?array
     {
         if (self::puedeVerTodosPacientes()) {

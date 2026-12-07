@@ -15,6 +15,7 @@ use App\Http\Requests\UpdateTerapiaRequest;
 use Illuminate\Http\Request;
 use App\Support\Acceso;
 use App\Support\CitaAuditoria;
+use App\Services\Clinica\AtencionEscritor;
 
 class TerapiaController extends Controller
 {
@@ -60,6 +61,26 @@ class TerapiaController extends Controller
             $ids = [];
             $data = $request->all();
 
+            // SEGURIDAD (incidente de autoría nov-2026): el profesional solo
+            // escribe con su propio id (Auth::user()) y sobre pacientes/citas
+            // que le están asignadas.
+            $pacienteId = (int) ($data['historia']['id_paciente'] ?? 0);
+            if (!$pacienteId || !Acceso::puedeVerPaciente($pacienteId)) {
+                DB::rollBack();
+                return response()->json([
+                    'success' => false,
+                    'message' => 'No autorizado para atender a este paciente',
+                ], 403);
+            }
+            $idMedico = Acceso::idMedicoRegistro($data['id_medico'] ?? null);
+            if (!$idMedico) {
+                DB::rollBack();
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Debe indicar un profesional válido (id_medico) para el registro',
+                ], 422);
+            }
+
             $historia = Historia_Clinica::where('id_paciente', $request->historia['id_paciente'])->first();
             
             // 1️⃣ Guardar Historia Clínica
@@ -77,7 +98,7 @@ class TerapiaController extends Controller
                 'analisis' => null,
                 'tipoAnalisis' => null,
                 'id_historia' => $historia->id,
-                'id_medico' => $data['id_medico'],
+                'id_medico' => $idMedico,
                 'id_servicio' => $data['id_servicio'],
             ]);
             $ids['Analisis'] = $analisis->id;
@@ -102,8 +123,19 @@ class TerapiaController extends Controller
 
             // 4️⃣ Actualizar estado de la Cita
             if (!empty($data['Cita'])) {
-                CitaAuditoria::marcarRealizada($data['Cita']['id'] ?? null, $analisis->id);
+                $idCita = $data['Cita']['id'] ?? null;
+                $idCita = $idCita ? (int) $idCita : null;
+                if ($idCita && !Acceso::puedeAtenderCita($idCita, $pacienteId)) {
+                    \Log::warning('Cita NO marcada como realizada: pertenece a otro profesional', [
+                        'id_cita' => $idCita, 'usuario_id' => auth()->id(),
+                    ]);
+                    $idCita = null;
+                }
+                CitaAuditoria::marcarRealizada($idCita, $analisis->id);
             }
+
+            // FASE 3: doble escritura al modelo híbrido (atenciones)
+            app(AtencionEscritor::class)->replicar($analisis->id, 'crear');
 
             DB::commit();
 
@@ -157,7 +189,12 @@ class TerapiaController extends Controller
            $terapia->sesion = $request->sesion;
            $terapia->evolucion = $request->evolucion;
            $terapia->save();
-    
+
+           // FASE 3: doble escritura (terapia editada → sincronizar con diff)
+           if ($terapia->id_analisis) {
+               app(AtencionEscritor::class)->replicar((int) $terapia->id_analisis, 'sincronizar');
+           }
+
            return response()->json([
             'success' => true,
             'message' => 'Terapia actualizada exitosamente.',
@@ -198,6 +235,9 @@ class TerapiaController extends Controller
             $analisis->procedimientos()->delete();
             $terapia->delete();
             $analisis->delete();
+
+            // FASE 3: doble escritura (registro eliminado → anular atención)
+            app(AtencionEscritor::class)->replicar((int) $terapia->id_analisis, 'anular');
 
             DB::commit();
 

@@ -17,6 +17,14 @@ return [
     'horas_vencidas' => (int) env('EXPORT_HORAS_VENCIDAS', 2),
 
     /*
+    * Cantidad máxima de PDFs que se pueden armar EN LA MISMA PETICIÓN
+    * (ZIP directo, sin cola) cuando todos ya están en el repositorio.
+    * Por encima de este volumen la exportación se encola, para no
+    * superar el tiempo máximo de ejecución de PHP en hosting compartido.
+    */
+    'sync_max_pdf' => (int) env('EXPORT_SYNC_MAX_PDF', 200),
+
+    /*
     * Repositorio de PDFs por análisis en AWS S3.
     * Cada PDF se genera una sola vez y se reutiliza en todas las
     * exportaciones posteriores (los análisis históricos se migran

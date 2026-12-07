@@ -49,16 +49,29 @@ class CitaAuditoria
     /**
      * Marcar una cita como Realizada, vincular el analisis y auditar la transicion.
      * Reemplaza el patron repetido Cita::where(...)->update(['estado' => 'Realizada', ...]).
+     *
+     * GUARD: la cita SOLO se marca Realizada si existe el analisis que la
+     * justifica ($analisisId resuelto tras la creacion del registro).
      */
     public static function marcarRealizada($citaId, $analisisId): void
     {
         try {
             if (!$citaId) {
+                // no hay cita, no hay nada que hacer
+                return;
+            }
+
+            // GUARD: sin analisis que lo justifique NO se marca Realizada
+            if (!$analisisId || !\App\Models\Analisis::where('id', $analisisId)->exists()) {
+                \Log::warning('Cita NO marcada como realizada: no hay analisis que la justifique', [
+                    'id_cita' => $citaId, 'id_analisis' => $analisisId,
+                ]);
                 return;
             }
 
             $cita = Cita::find($citaId);
             if (!$cita) {
+                \Log::warning('Intento de marcar como realizada una cita que no existe', ['id_cita' => $citaId]);
                 return;
             }
 
@@ -69,10 +82,11 @@ class CitaAuditoria
                 $cita->id_analisis = $analisisId;
                 $cita->save();
 
-                self::registrar($cita, 'realizada', $anterior, 'Realizada', $analisisId ? "Analisis vinculado: #{$analisisId}" : null);
+                self::registrar($cita, 'realizada', $anterior, 'Realizada', "Analisis vinculado: #{$analisisId}");
             }
         } catch (Throwable $e) {
-            // silencioso
+            // registrar log
+            \Log::error('Error al marcar cita como realizada', ['exception' => $e]);
         }
     }
 }

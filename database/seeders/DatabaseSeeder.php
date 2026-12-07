@@ -22,5 +22,10 @@ class DatabaseSeeder extends Seeder
         // Kardex dinámico (ejecutar después de migrate)
         $this->call(KardexPlantillasSeeder::class);
         $this->call(MigrarKardexDatosSeeder::class);
+
+        // Modelo híbrido de historias clínicas: catálogo de servicios + plantillas
+        // (el backfill de datos históricos se ejecuta aparte con: php artisan historia:migrar)
+        $this->call(ClinicaCatalogoSeeder::class);
+        $this->call(PlantillasCuidadoSeeder::class);
     }
 }

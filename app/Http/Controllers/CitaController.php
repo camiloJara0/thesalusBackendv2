@@ -164,16 +164,34 @@ class CitaController extends Controller
         }
 
         if ($request->filled('estado')) {
-            $query->where('citas.estado', 'like', "%{$request->estado}%");
+            $query->where(function ($w) use ($request) {
+                $this->filtroTextoMulti($w, (array) $request->estado, 'estado', 'citas');
+            });
         }
         if ($request->filled('name_medico')) {
             $query->whereHas('profesional.infoUsuario', function ($q) use ($request) {
-                $q->where('name', 'like', "%{$request->name_medico}%");
+                $this->filtroTextoMulti($q, (array) $request->name_medico, 'name');
             });
         }
         if ($request->filled('servicio')) {
             $query->whereHas('servicio', function ($q) use ($request) {
-                $q->where('name', 'like', "%{$request->servicio}%");
+                $this->filtroTextoMulti($q, (array) $request->servicio, 'name');
+            });
+        }
+
+        // BUSCADOR de texto libre: se compone con AND sobre los demǭs filtros
+        $terminoBusqueda = $this->terminoBusquedaTexto($request->busqueda);
+        if ($terminoBusqueda !== '') {
+            $like = '%' . $terminoBusqueda . '%';
+            $termino = $terminoBusqueda;
+            $query->where(function ($w) use ($like, $termino) {
+                $w->where('citas.motivo', 'like', $like)
+                    ->orWhere('citas.estado', 'like', $like)
+                    ->orWhere('citas.id', is_numeric($termino) ? (int) $termino : 0)
+                    ->orWhereHas('paciente.infoUsuario', fn ($s) => $s->where('name', 'like', $like))
+                    ->orWhereHas('paciente.infoUsuario', fn ($s) => $s->where('No_document', 'like', $like))
+                    ->orWhereHas('profesional.infoUsuario', fn ($s) => $s->where('name', 'like', $like))
+                    ->orWhereHas('servicio', fn ($s) => $s->where('name', 'like', $like));
             });
         }
         if ($request->filled('fecha_inicio') && $request->filled('fecha_fin')) {
@@ -227,6 +245,20 @@ class CitaController extends Controller
         try {
             $plan = null;
 
+            // SEGURIDAD (incidente de autoría nov-2026): un Profesional agenda
+            // con su propio id_medico (Auth::user()); el valor del frontend se
+            // ignora. Admin/SuperAdmin deben indicar un profesional existente.
+            $idMedico = Acceso::idMedicoRegistro($request->id_medico);
+            if (!$idMedico) {
+                DB::rollBack();
+                return response()->json([
+                    'success' => false,
+                    'codigo'  => 'validacion',
+                    'accion'  => 'Verifique el profesional de la cita.',
+                    'message' => 'Debe indicar un profesional válido (id_medico) para la cita',
+                ], 422);
+            }
+
             if ($request->procedimiento) {
                 $plan = Plan_manejo_procedimiento::where('id_paciente', $request->id_paciente)
                     ->where('codigo', $request->codigo)
@@ -238,7 +270,7 @@ class CitaController extends Controller
                 } else {
                     $plan = Plan_manejo_procedimiento::create([
                         'id_paciente'    => $request->id_paciente,
-                        'id_medico'      => $request->id_medico,
+                        'id_medico'      => $idMedico,
                         'procedimiento'  => $request->procedimiento,
                         'codigo'         => $request->codigo,
                         'dias_asignados' => $request->dias_asignados ?? 1,
@@ -248,7 +280,7 @@ class CitaController extends Controller
 
             $cita = new Cita();
             $cita->id_paciente        = $request->id_paciente;
-            $cita->id_medico          = $request->id_medico;
+            $cita->id_medico          = $idMedico;
             $cita->id_analisis        = null;
             $cita->id_servicio        = $request->id_servicio;
             $cita->motivo             = $request->motivo;
@@ -290,6 +322,19 @@ class CitaController extends Controller
         try {
             DB::beginTransaction();
 
+        // SEGURIDAD (incidente de autoría nov-2026): un Profesional agenda
+        // con su propio id_medico (Auth::user()); el valor del frontend se ignora.
+        $idMedico = Acceso::idMedicoRegistro($request->Cita['id_medico'] ?? null);
+        if (!$idMedico) {
+            DB::rollBack();
+            return response()->json([
+                'success' => false,
+                'codigo'  => 'validacion',
+                'accion'  => 'Verifique el profesional de las citas.',
+                'message' => 'Debe indicar un profesional válido (id_medico) para las citas',
+            ], 422);
+        }
+
         if ($request->procedimiento) {
             // Validar si ya existe el procedimiento para el paciente
             $plan = Plan_manejo_procedimiento::where('id_paciente', $request->Cita['id_paciente'])
@@ -304,7 +349,7 @@ class CitaController extends Controller
                 // Si no existe, crear nuevo
                 $plan = Plan_manejo_procedimiento::create([
                     'id_paciente'    => $request->Cita['id_paciente'],
-                    'id_medico'      => $request->Cita['id_medico'],
+                    'id_medico'      => $idMedico,
                     'procedimiento'  => $request->Cita['procedimiento'],
                     'codigo'         => $request->Cita['codigo'],
                     'dias_asignados' => $request->Cita['dias_asignados'] ?? 1,
@@ -324,7 +369,7 @@ class CitaController extends Controller
 
             $cita = new Cita();
             $cita->id_paciente        = $request->Cita['id_paciente'];
-            $cita->id_medico          = $request->Cita['id_medico'];
+            $cita->id_medico          = $idMedico;
             $cita->id_analisis        = null;
             $cita->id_servicio        = $request->Cita['id_servicio'];
             $cita->motivo             = $request->Cita['motivo'];
@@ -389,6 +434,16 @@ class CitaController extends Controller
             ], 404);
         }
 
+        // SEGURIDAD: un Profesional solo puede editar sus propias citas.
+        if (Acceso::esProfesional() && (int) $cita->id_medico !== (int) Acceso::idProfesional()) {
+            return response()->json([
+                'success' => false,
+                'codigo'  => 'permiso',
+                'accion'  => 'Solo puede editar sus propias citas.',
+                'message' => 'Esta cita pertenece a otro profesional',
+            ], 403);
+        }
+
         $cita->id_servicio = $request->id_servicio;
         $cita->motivo = $request->motivo;
         $cita->fecha = $request->fecha;
@@ -424,6 +479,16 @@ class CitaController extends Controller
                 'accion'  => 'El registro puede haber sido eliminado por otro usuario. Actualice la agenda.',
                 'message' => 'Cita no encontrada',
             ], 404);
+        }
+
+        // SEGURIDAD: un Profesional solo puede cancelar sus propias citas.
+        if (Acceso::esProfesional() && (int) $cita->id_medico !== (int) Acceso::idProfesional()) {
+            return response()->json([
+                'success' => false,
+                'codigo'  => 'permiso',
+                'accion'  => 'Solo puede cancelar sus propias citas.',
+                'message' => 'Esta cita pertenece a otro profesional',
+            ], 403);
         }
 
         $estadoAnterior = $cita->estado;
@@ -477,5 +542,34 @@ class CitaController extends Controller
             'success' => true,
             'data'    => $cita
         ]);
+    }
+
+    /** Filtro de texto tolerante a arrays (multi-select): like por valor. */
+    private function filtroTextoMulti($q, array $valores, string $columna, string $tabla = ''): void
+    {
+        $valores = array_values(array_filter($valores, fn ($v) => is_scalar($v) && trim((string) $v) !== ''));
+        $col = $tabla !== '' ? "{$tabla}.{$columna}" : $columna;
+
+        if (count($valores) === 1) {
+            $q->where($col, 'like', '%' . $valores[0] . '%');
+            return;
+        }
+
+        if (count($valores) > 1) {
+            $q->where(function ($w) use ($col, $valores) {
+                foreach ($valores as $v) {
+                    $w->orWhere($col, 'like', '%' . $v . '%');
+                }
+            });
+        }
+    }
+
+    /** Término de búsqueda como texto plano (tolera arrays y vacíos). */
+    private function terminoBusquedaTexto(mixed $v): string
+    {
+        if (is_array($v)) {
+            $v = implode(' ', array_filter($v, fn ($x) => is_scalar($x)));
+        }
+        return trim((string) $v);
     }
 }

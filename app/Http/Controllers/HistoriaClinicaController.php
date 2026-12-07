@@ -28,7 +28,9 @@ use App\Models\Profesional;
 use App\Models\Export;
 use App\Jobs\ExportZipJob;
 use App\Services\PdfExportService;
+use App\Services\PdfAlmacenService;
 use App\Services\ExportConcurrencyService;
+use App\Services\Clinica\AtencionEscritor;
 use App\Support\Acceso;
 use App\Support\CitaAuditoria;
 
@@ -36,12 +38,65 @@ use Illuminate\Support\Facades\Storage;
 
 use ZipArchive;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 use Illuminate\Http\Request;
 
 class HistoriaClinicaController extends Controller
 {
+    /**
+     * SEGURIDAD DE AUTORÍA (incidente nov-2026: registro clínico quedó
+     * asociado a otro profesional). Resuelve el id_medico desde Auth::user()
+     * (Acceso::idMedicoRegistro) y valida el acceso al paciente.
+     *
+     * @return array{0: ?int, 1: ?\Illuminate\Http\JsonResponse} [idMedico, error]
+     */
+    private function autoriaClinica(Request $request, array $data): array
+    {
+        $pacienteId = (int) ($data['historia']['id_paciente'] ?? 0);
+
+        if (!$pacienteId || !Acceso::puedeVerPaciente($pacienteId)) {
+            return [null, response()->json([
+                'success' => false,
+                'message' => 'No autorizado para atender a este paciente',
+            ], 403)];
+        }
+
+        $idMedico = Acceso::idMedicoRegistro($data['id_medico'] ?? null);
+
+        if (!$idMedico) {
+            return [null, response()->json([
+                'success' => false,
+                'message' => 'Debe indicar un profesional válido (id_medico) para el registro',
+            ], 422)];
+        }
+
+        return [$idMedico, null];
+    }
+
+    /**
+     * Solo se marca Realizada una cita del propio profesional autenticado.
+     * Devuelve el id de cita válido (o null si no es del profesional).
+     */
+    private function citaDelProfesional($idCita, ?int $pacienteId = null): ?int
+    {
+        $idCita = $idCita ? (int) $idCita : null;
+        if (!$idCita) {
+            return null;
+        }
+
+        if (!Acceso::puedeAtenderCita($idCita, $pacienteId)) {
+            Log::warning('Cita NO marcada como realizada: pertenece a otro profesional', [
+                'id_cita' => $idCita,
+                'usuario_id' => auth()->id(),
+            ]);
+            return null;
+        }
+
+        return $idCita;
+    }
+
     /**
      * Display a listing of the resource.
      *
@@ -309,13 +364,13 @@ class HistoriaClinicaController extends Controller
 
         if ($request->filled('servicio')) {
             $query->whereHas('servicio', function ($q) use ($request) {
-                $q->where('name', 'like', "%{$request->servicio}%");
+                $this->filtroTextoMulti($q, (array) $request->servicio, 'name');
             });
         }
 
         if ($request->filled('plantilla')) {
             $query->whereHas('servicio', function ($q) use ($request) {
-                $q->where('plantilla', 'like', "%{$request->plantilla}%");
+                $this->filtroTextoMulti($q, (array) $request->plantilla, 'plantilla');
             });
         }
 
@@ -336,7 +391,23 @@ class HistoriaClinicaController extends Controller
 
         if ($request->filled('profesional')) {
             $query->whereHas('profesional.infoUsuario', function ($q) use ($request) {
-                $q->where('name', 'like', "%{$request->profesional}%");
+                $this->filtroTextoMulti($q, (array) $request->profesional, 'name');
+            });
+        }
+
+        // BUSCADOR de texto libre: se compone con AND sobre los demǭs filtros
+        $terminoBusqueda = $this->terminoBusquedaTexto($request->busqueda);
+        if ($terminoBusqueda !== '') {
+            $like = '%' . $terminoBusqueda . '%';
+            $termino = $terminoBusqueda;
+            $query->where(function ($w) use ($like, $termino) {
+                $w->where('analises.motivo', 'like', $like)
+                    ->orWhere('analises.analisis', 'like', $like)
+                    ->orWhere('analises.observacion', 'like', $like)
+                    ->orWhere('analises.tratamiento', 'like', $like)
+                    ->orWhere('analises.id', is_numeric($termino) ? (int) $termino : 0)
+                    ->orWhereHas('historia.paciente.infoUsuario', fn ($s) => $s->where('name', 'like', $like))
+                    ->orWhereHas('servicio', fn ($s) => $s->where('name', 'like', $like));
             });
         }
 
@@ -415,8 +486,14 @@ class HistoriaClinicaController extends Controller
             $data = $request->all();
             $ids = [];
 
+            [$idMedico, $errorAutoria] = $this->autoriaClinica($request, $data);
+            if ($errorAutoria) {
+                DB::rollBack();
+                return $errorAutoria;
+            }
+
             $historia = Historia_Clinica::where('id_paciente', $request->historia['id_paciente'])->first();
-            
+
             // 1️⃣ Guardar Historia Clínica
             if(!$historia){
                 $historia = Historia_Clinica::create($data['historia']);
@@ -432,7 +509,7 @@ class HistoriaClinicaController extends Controller
                 'analisis' => $data['analisis'],
                 'tipoAnalisis' => $data['tipoAnalisis'],
                 'id_historia' => $historia->id,
-                'id_medico' => $data['id_medico'],
+                'id_medico' => $idMedico,
                 'id_servicio' => $data['id_servicio'],
             ]);
             $ids['Analisis'] = $analisis->id;
@@ -508,7 +585,10 @@ class HistoriaClinicaController extends Controller
                 }
 
             // 4️⃣ Actualizar estado de la Cita
-            CitaAuditoria::marcarRealizada($data['Cita']['id'] ?? null, $analisis->id);
+            CitaAuditoria::marcarRealizada($this->citaDelProfesional($data['Cita']['id'] ?? null, $analisis->id_historia ? (int) $historia->id_paciente : null), $analisis->id);
+
+            // FASE 3: doble escritura al modelo híbrido (atenciones)
+            app(AtencionEscritor::class)->replicar($analisis->id, 'crear');
 
             DB::commit();
 
@@ -535,6 +615,12 @@ class HistoriaClinicaController extends Controller
             $data = $request->all();
             $ids = [];
 
+            [$idMedico, $errorAutoria] = $this->autoriaClinica($request, $data);
+            if ($errorAutoria) {
+                DB::rollBack();
+                return $errorAutoria;
+            }
+
             $historia = Historia_Clinica::where('id_paciente', $request->historia['id_paciente'])->first();
             
             // 1️⃣ Guardar Historia Clínica
@@ -552,7 +638,7 @@ class HistoriaClinicaController extends Controller
                 'analisis' => $data['analisis'],
                 'tipoAnalisis' => $data['tipoAnalisis'],
                 'id_historia' => $historia->id,
-                'id_medico' => $data['id_medico'],
+                'id_medico' => $idMedico,
                 'id_servicio' => $data['id_servicio'],
             ]);
             $ids['Analisis'] = $analisis->id;
@@ -593,7 +679,10 @@ class HistoriaClinicaController extends Controller
             }
 
             // 4️⃣ Actualizar estado de la Cita
-            CitaAuditoria::marcarRealizada($data['Cita']['id'] ?? null, $analisis->id);
+            CitaAuditoria::marcarRealizada($this->citaDelProfesional($data['Cita']['id'] ?? null, $analisis->id_historia ? (int) $historia->id_paciente : null), $analisis->id);
+
+            // FASE 3: doble escritura al modelo híbrido (atenciones)
+            app(AtencionEscritor::class)->replicar($analisis->id, 'crear');
 
             DB::commit();
 
@@ -620,6 +709,12 @@ class HistoriaClinicaController extends Controller
             $data = $request->all();
             $ids = [];
 
+            [$idMedico, $errorAutoria] = $this->autoriaClinica($request, $data);
+            if ($errorAutoria) {
+                DB::rollBack();
+                return $errorAutoria;
+            }
+
             $historia = Historia_Clinica::where('id_paciente', $request->historia['id_paciente'])->first();
             
             // 1️⃣ Guardar Historia Clínica
@@ -637,7 +732,7 @@ class HistoriaClinicaController extends Controller
                 'analisis' => $data['analisis'],
                 'tipoAnalisis' => $data['tipoAnalisis'],
                 'id_historia' => $historia->id,
-                'id_medico' => $data['id_medico'],
+                'id_medico' => $idMedico,
                 'id_servicio' => $data['id_servicio'],
             ]);
             $ids['Analisis'] = $analisis->id;
@@ -665,8 +760,11 @@ class HistoriaClinicaController extends Controller
             }
 
             // 4️⃣ Actualizar estado de la Cita
-            CitaAuditoria::marcarRealizada($data['Cita']['id'] ?? null, $analisis->id);
+            CitaAuditoria::marcarRealizada($this->citaDelProfesional($data['Cita']['id'] ?? null, $analisis->id_historia ? (int) $historia->id_paciente : null), $analisis->id);
 
+
+            // FASE 3: doble escritura al modelo híbrido (atenciones)
+            app(AtencionEscritor::class)->replicar($analisis->id, 'crear');
 
             DB::commit();
 
@@ -693,6 +791,12 @@ class HistoriaClinicaController extends Controller
             $data = $request->all();
             $ids = [];
 
+            [$idMedico, $errorAutoria] = $this->autoriaClinica($request, $data);
+            if ($errorAutoria) {
+                DB::rollBack();
+                return $errorAutoria;
+            }
+
             $historia = Historia_Clinica::where('id_paciente', $request->historia['id_paciente'])->first();
             
             // 1️⃣ Guardar Historia Clínica
@@ -710,7 +814,7 @@ class HistoriaClinicaController extends Controller
                 'analisis' => null,
                 'tipoAnalisis' => $data['tipoAnalisis'],
                 'id_historia' => $historia->id,
-                'id_medico' => $data['id_medico'],
+                'id_medico' => $idMedico,
                 'id_servicio' => $data['id_servicio'],
             ]);
             $ids['Analisis'] = $analisis->id;
@@ -737,8 +841,11 @@ class HistoriaClinicaController extends Controller
 
             // 4️⃣ Actualizar estado de la Cita
 
-            CitaAuditoria::marcarRealizada($data['Cita']['id'] ?? null, $analisis->id);
+            CitaAuditoria::marcarRealizada($this->citaDelProfesional($data['Cita']['id'] ?? null, $analisis->id_historia ? (int) $historia->id_paciente : null), $analisis->id);
 
+
+            // FASE 3: doble escritura al modelo híbrido (atenciones)
+            app(AtencionEscritor::class)->replicar($analisis->id, 'crear');
 
             DB::commit();
 
@@ -791,7 +898,30 @@ class HistoriaClinicaController extends Controller
             $ids['HistoriaClinica'] = $historia->id;
 
             // 2️⃣ Análisis
+            // SEGURIDAD: el id_medico NO se toma del frontend; además un
+            // Profesional no puede modificar registros de otro profesional.
             $data['Analisis']['id_historia'] = $historia->id;
+            if (!empty($data['Analisis']['id']) && Acceso::esProfesional()) {
+                $esPropio = Analisis::where('id', $data['Analisis']['id'])
+                    ->where('id_medico', Acceso::idProfesional())
+                    ->exists();
+                if (!$esPropio) {
+                    DB::rollBack();
+                    return response()->json([
+                        'success' => false,
+                        'message' => 'No puede modificar registros de otro profesional',
+                    ], 403);
+                }
+            }
+            $idMedicoAutoria = Acceso::idMedicoRegistro($data['Analisis']['id_medico'] ?? null);
+            if (!$idMedicoAutoria) {
+                DB::rollBack();
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Debe indicar un profesional válido (id_medico) para el registro',
+                ], 422);
+            }
+            $data['Analisis']['id_medico'] = $idMedicoAutoria;
             $analisis = Analisis::updateOrCreate(
                 ['id' => $data['Analisis']['id'] ?? null],
                 $data['Analisis']
@@ -888,8 +1018,11 @@ class HistoriaClinicaController extends Controller
 
             // 8️⃣ Cita
             if (!empty($data['Cita'])) {
-                CitaAuditoria::marcarRealizada($data['Cita']['id'] ?? null, $analisis->id);
+                CitaAuditoria::marcarRealizada($this->citaDelProfesional($data['Cita']['id'] ?? null, $analisis->id_historia ? (int) $historia->id_paciente : null), $analisis->id);
             }
+
+            // FASE 3: doble escritura (sincronización con diff de revisión)
+            app(AtencionEscritor::class)->replicar($analisis->id, 'sincronizar');
 
             DB::commit();
 
@@ -1597,7 +1730,69 @@ class HistoriaClinicaController extends Controller
 
         $servicioExport = app(PdfExportService::class);
         $concurrencia = app(ExportConcurrencyService::class);
+        $almacen = app(PdfAlmacenService::class);
 
+        $filas = $servicioExport->filasExport($filtros);
+        $total = $filas->count();
+
+        /*
+        |------------------------------------------------------------------
+        | 1) Sin registros: se responde ya mismo, sin crear exportación
+        |    ni esperar al cron/worker del servidor compartido.
+        |------------------------------------------------------------------
+        */
+        if ($total === 0) {
+            return response()->json([
+                'success' => true,
+                'estado' => 'vacia',
+                'export_id' => null,
+                'total' => 0,
+            ], 200);
+        }
+
+        /*
+        |------------------------------------------------------------------
+        | 2) Ruta rápida: TODOS los PDFs ya están generados en el
+        |    repositorio (S3) y el volumen es acotado. El ZIP se arma en
+        |    ESTA misma petición y se devuelve como blob: no consume cupo,
+        |    no usa cola y no depende del cron.
+        |------------------------------------------------------------------
+        */
+        $puedeEnLinea = $almacen->disponible()
+            && $total <= max(1, (int) config('exports.sync_max_pdf', 1000))
+            && $filas->every(fn ($fila) => !empty($fila->pdf_almacenado));
+
+        if ($puedeEnLinea) {
+            try {
+                $zip = $servicioExport->exportarZip($filtros, $filas->pluck('id')->values()->all());
+
+                if (!isset($zip['error'])) {
+                    return response()->download(
+                        $zip['zip_path'],
+                        $zip['zip_name'],
+                        [
+                            'Content-Type' => 'application/zip',
+                            'Access-Control-Allow-Origin' => '*',
+                            'Access-Control-Expose-Headers' => 'Content-Disposition',
+                        ]
+                    )->deleteFileAfterSend(true);
+                }
+            } catch (\Throwable $e) {
+                // La vía rápida falló: no se pierde la exportación, se encola
+                Log::warning('La exportación en línea falló; se envía a la cola', [
+                    'user_id' => $request->user()?->id,
+                    'total' => $total,
+                    'error' => $e->getMessage(),
+                ]);
+            }
+        }
+
+        /*
+        |------------------------------------------------------------------
+        | 3) Ruta lenta: faltan PDFs por generar (o el volumen supera el
+        |    límite de la vía en línea). Solo aquí se usa la cola.
+        |------------------------------------------------------------------
+        */
         $resultado = $concurrencia->crear([
             'user_id' => $request->user()?->id,
             'servicio' => $servicio,
@@ -1725,5 +1920,33 @@ class HistoriaClinicaController extends Controller
             'success' => true,
             'data' => app(PdfExportService::class)->datosExcel($filtros),
         ], 200);
+    }
+
+    /** Filtro de texto tolerante a arrays (multi-select): like por valor. */
+    private function filtroTextoMulti($q, array $valores, string $columna): void
+    {
+        $valores = array_values(array_filter($valores, fn ($v) => is_scalar($v) && trim((string) $v) !== ''));
+
+        if (count($valores) === 1) {
+            $q->where($columna, 'like', '%' . $valores[0] . '%');
+            return;
+        }
+
+        if (count($valores) > 1) {
+            $q->where(function ($w) use ($columna, $valores) {
+                foreach ($valores as $v) {
+                    $w->orWhere($columna, 'like', '%' . $v . '%');
+                }
+            });
+        }
+    }
+
+    /** Término de búsqueda como texto plano (tolera arrays y vacíos). */
+    private function terminoBusquedaTexto(mixed $v): string
+    {
+        if (is_array($v)) {
+            $v = implode(' ', array_filter($v, fn ($x) => is_scalar($x)));
+        }
+        return trim((string) $v);
     }
 }

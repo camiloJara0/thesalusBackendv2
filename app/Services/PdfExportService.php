@@ -19,7 +19,7 @@ class PdfExportService
     /** Tamaño de lote para procesamiento por chunks (memoria acotada) */
     public const TAMANO_LOTE = 15;
 
-    public const SERVICIOS = ['Evolucion', 'Trabajo Social', 'Medicina', 'Nota', 'Terapia'];
+    public const SERVICIOS = ['Evolucion', 'Trabajo Social', 'Medicina', 'Nota', 'Terapia', 'Cuidado del Paciente', 'Valoración de Heridas'];
 
     public const RELACIONES = [
         'servicio',
@@ -97,6 +97,21 @@ class PdfExportService
             ->whereIn('id', $ids)
             ->orderBy('id')
             ->get();
+    }
+
+    /**
+     * Identificadores de la exportación junto con la clave del PDF en el
+     * repositorio (S3), SIN cargar relaciones: una sola consulta ligera.
+     * Permite decidir dentro del request si todos los documentos ya están
+     * almacenados y el ZIP puede armarse en línea (sin cola).
+     *
+     * @return \Illuminate\Support\Collection<int, object{id: mixed, pdf_almacenado: string|null}>
+     */
+    public function filasExport(array $filtros)
+    {
+        return $this->queryExport($filtros)
+            ->toBase()
+            ->get(['analises.id', 'analises.pdf_almacenado']);
     }
 
     public function construirContexto($analisisList, bool $completo = true)
@@ -270,9 +285,66 @@ class PdfExportService
                     ),
                 ];
 
+            // ── Plantillas del motor de plantillas (modelo híbrido):
+            // los datos viven en atenciones.valores (JSON) + atencion_detalles ──
+            case 'Cuidado del Paciente':
+            case 'Valoración de Heridas':
+                [$valores, $detalles, $adjuntos] = $this->cargarMotor($analisis);
+                $servicioNombre = $analisis->servicio->name ?? null;
+
+                return [
+                    'view' => $servicio === 'Cuidado del Paciente' ? 'pdf.cuidadoPaciente' : 'pdf.valoracionHeridas',
+                    'data' => compact(
+                        'valores',
+                        'detalles',
+                        'adjuntos',
+                        'servicioNombre',
+                        'paciente',
+                        'profesional',
+                        'diagnosticos',
+                        'analisis',
+                        'convenios'
+                    ),
+                ];
+
             default:
                 return null;
         }
+    }
+
+    /**
+     * Datos del motor de plantillas asociados a un análisis legacy:
+     * [valores (array), detalles (agrupados por grupo), adjuntos].
+     */
+    private function cargarMotor($analisis): array
+    {
+        $atencion = DB::table('atenciones')->where('id_analisis', $analisis->id)->first();
+
+        if (!$atencion) {
+            return [[], collect(), collect()];
+        }
+
+        $detalles = DB::table('atencion_detalles')
+            ->where('id_atencion', $atencion->id)
+            ->orderBy('orden')
+            ->get()
+            ->map(function ($row) {
+                $row->extras = json_decode($row->extras ?? 'null', true) ?: [];
+
+                return $row;
+            })
+            ->groupBy('grupo');
+
+        $adjuntos = DB::table('atencion_adjuntos')
+            ->where('id_atencion', $atencion->id)
+            ->orderBy('orden')
+            ->get();
+
+        return [
+            json_decode($atencion->valores ?? 'null', true) ?: [],
+            $detalles,
+            $adjuntos,
+        ];
     }
 
     /**
@@ -425,9 +497,12 @@ class PdfExportService
                 $nombres = $this->nombresParaFiltros($analisisList, $filtros);
                 $pendientes = collect();
 
-                // 1) Reutilizar los PDFs ya almacenados en S3
+                // 1) Reutilizar los PDFs ya almacenados: se descarga
+                //    directamente (sin un HEAD previo: comprobar la
+                //    existencia antes de leer duplicaría los viajes de red;
+                //    si la lectura falla, el documento se genera abajo)
                 foreach ($analisisList as $analisis) {
-                    if ($almacen->disponible() && $almacen->existe($analisis)) {
+                    if ($almacen->disponible() && !empty($analisis->pdf_almacenado)) {
                         $servicioItem = $analisis->servicio->plantilla ?: 'REGISTRO';
                         $nombre = $this->construirNombre(
                             $servicioItem,
@@ -556,7 +631,14 @@ class PdfExportService
         $this->compactarZip($pdfFiles, $zipPath);
     }
 
-    public function exportarZip(array $filtros): array
+    /**
+     * Arma el ZIP de la exportación en el request actual.
+     *
+     * @param  array|null  $ids  ids ya calculados por el caller (evita
+     *                            repetir la consulta cuando el controller
+     *                            ya los tiene para decidir sync vs cola)
+     */
+    public function exportarZip(array $filtros, ?array $ids = null): array
     {
         $servicio = $filtros['servicio'] ?? null;
 
@@ -565,7 +647,9 @@ class PdfExportService
             return ['error' => 'Servicio no válido'];
         }
 
-        $ids = $this->queryExport($filtros)->pluck('id')->values()->all();
+        if ($ids === null) {
+            $ids = $this->queryExport($filtros)->pluck('id')->values()->all();
+        }
 
         $tempDir = storage_path('app/temp_pdf_' . uniqid());
 

@@ -17,9 +17,12 @@ use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Auth;
 use App\Mail\CodigoVerificacionMail;
 use App\Models\CodigoVerificacion;
+use App\Models\Atencion;
+use App\Models\Analisis;
 use Illuminate\Support\Carbon;
 
 use Illuminate\Support\Facades\DB;
+use App\Support\Acceso;
 
 class ProfesionalController extends Controller
 {
@@ -66,6 +69,92 @@ class ProfesionalController extends Controller
             'success' => true,
             'profesionales' => $profesionales,
             'informacionUsers' => $informacionUsers,
+        ], 200);
+    }
+
+    /**
+     * FICHA DEL PROFESIONAL (equivalente a PacienteController::perfil):
+     * composición de su actividad clínica en una respuesta — datos generales,
+     * indicadores, resumen por servicio y últimos registros.
+     *
+     * Un Profesional solo puede consultar su propia ficha; Admin/SuperAdmin
+     * pueden consultar la de cualquiera.
+     */
+    public function perfil(int $id)
+    {
+        $profesional = Profesional::with(['infoUsuario', 'profesion', 'user:id_infoUsuario,correo'])->find($id);
+
+        if (!$profesional) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Profesional no encontrado',
+            ], 404);
+        }
+
+        if (Acceso::esProfesional() && Acceso::idProfesional() !== (int) $id) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Solo puede consultar su propia ficha',
+            ], 403);
+        }
+
+        $totalAtenciones = Analisis::where('id_medico', $id)->count();
+        $borradores = Atencion::where('id_profesional', $id)
+            ->where('estado', 'borrador')
+            ->whereNull('id_analisis')
+            ->count();
+        $citasPendientes = Cita::where('id_medico', $id)
+            ->whereRaw('LOWER(estado) = ?', ['inactiva'])
+            ->whereRaw('COALESCE(fechaHasta, fecha) >= ?', [now()->toDateString()])
+            ->count();
+        $citasRealizadas = Cita::where('id_medico', $id)
+            ->whereRaw('LOWER(estado) = ?', ['realizada'])
+            ->count();
+        $citasVencidas = Cita::where('id_medico', $id)
+            ->whereRaw('LOWER(estado) = ?', ['inactiva'])
+            ->whereRaw('COALESCE(fechaHasta, fecha) < ?', [now()->toDateString()])
+            ->count();
+        $pacientesAtendidos = Cita::where('id_medico', $id)->distinct()->count('id_paciente');
+        $atencionesMes = Analisis::where('id_medico', $id)
+            ->whereYear('created_at', now()->year)
+            ->whereMonth('created_at', now()->month)
+            ->count();
+
+        $resumenServicios = Analisis::where('analises.id_medico', $id)
+            ->join('servicio', 'servicio.id', '=', 'analises.id_servicio')
+            ->select('servicio.name as nombre', DB::raw('count(*) as total'))
+            ->groupBy('servicio.name')
+            ->orderByDesc('total')
+            ->get();
+
+        $ultimosAtenciones = Analisis::with([
+            'servicio:id,name,plantilla',
+            'diagnosticos',
+            'historia.paciente.infoUsuario:id,name,No_document',
+        ])
+            ->where('id_medico', $id)
+            ->orderByDesc('id')
+            ->limit(20)
+            ->get();
+
+        $profesionesInactivas = null;
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'profesional' => $profesional,
+                'indicadores' => [
+                    'total_atenciones' => $totalAtenciones,
+                    'borradores' => $borradores,
+                    'citas_pendientes' => $citasPendientes,
+                    'citas_realizadas' => $citasRealizadas,
+                    'citas_vencidas' => $citasVencidas,
+                    'pacientes_atendidos' => $pacientesAtendidos,
+                    'atenciones_mes' => $atencionesMes,
+                ],
+                'resumen_servicios' => $resumenServicios,
+                'ultimos_atenciones' => $ultimosAtenciones,
+            ],
         ], 200);
     }
 

@@ -14,6 +14,7 @@ use App\Models\Historial_insumoprestado;
 use Illuminate\Http\Request;
 use App\Models\Movimiento;
 use App\Models\Insumo;
+use App\Services\Clinica\AtencionEscritor;
 
 class PlanManejoMedicamentoController extends Controller
 {
@@ -215,6 +216,11 @@ class PlanManejoMedicamentoController extends Controller
             $plan_manejo_medicamento->dosis = $request->dosis;
             $plan_manejo_medicamento->cantidad = $request->cantidad;
             $plan_manejo_medicamento->save();
+
+            // FASE 3: doble escritura (detalle 'medicamentos' editado → sincronizar)
+            if ($plan_manejo_medicamento->id_analisis) {
+                app(AtencionEscritor::class)->replicar((int) $plan_manejo_medicamento->id_analisis, 'sincronizar');
+            }
         }
 
         // Respuesta

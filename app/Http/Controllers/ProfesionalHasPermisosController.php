@@ -18,6 +18,7 @@ use App\Models\Secciones;
 use Illuminate\Http\Request;
 use App\Mail\SolicitudPermisoMail;
 use App\Mail\PermisoAprobadoMail;
+use Illuminate\Support\Facades\Auth;
 
 class ProfesionalHasPermisosController extends Controller
 {
@@ -175,14 +176,14 @@ class ProfesionalHasPermisosController extends Controller
     public function solicitarPermiso(SolicitarPermisoRequest $request)
     {
         DB::beginTransaction();
-
+        $authUser = Auth::user();
         try {
 
             $seccion = Secciones::where('id', $request->id_seccion)->first();
             $profesional = DB::table('profesionals')
                 ->join('informacion_users', 'profesionals.id_infoUsuario', '=', 'informacion_users.id')
-                ->where('profesionals.id', $request->id_profesional)
-                ->select('profesionals.*', 'informacion_users.*')
+                ->where('profesionals.id_infoUsuario', $authUser->id_infoUsuario)
+                ->select('profesionals.*', 'informacion_users.*', 'profesionals.id as id_profesional')
                 ->first();
 
             if (!$seccion || !$profesional) {
@@ -194,7 +195,7 @@ class ProfesionalHasPermisosController extends Controller
 
                 Audit::log('permiso.rechazado', [
                     'descripcion' => 'Intento de solicitar seccion Backoffice',
-                    'datos' => ['id_seccion' => $seccion->id, 'seccion' => $seccion->nombre, 'id_profesional' => $request->id_profesional],
+                    'datos' => ['id_seccion' => $seccion->id, 'seccion' => $seccion->nombre, 'id_profesional' => $profesional->id_profesional],
                 ]);
 
                 return response()->json([
@@ -206,7 +207,7 @@ class ProfesionalHasPermisosController extends Controller
             $token = Str::uuid();
 
             DB::table('solicitud_permisos')->insert([
-                'id_profesional'     => $request->id_profesional,
+                'id_profesional'     => $profesional->id_profesional,
                 'id_seccion'         => $request->id_seccion,
                 'token_aprobacion'   => $token,
                 'estado'             => 'pendiente',
@@ -223,9 +224,9 @@ class ProfesionalHasPermisosController extends Controller
 
             Audit::log('permiso.solicitado', [
                 'modelo' => 'solicitud_permisos',
-                'modelo_id' => $request->id_profesional,
+                'modelo_id' => $profesional->id_profesional,
                 'descripcion' => "Solicitud de permiso {$seccion->nombre}",
-                'datos' => ['id_profesional' => $request->id_profesional, 'seccion' => $seccion->nombre],
+                'datos' => ['id_profesional' => $profesional->id_profesional, 'seccion' => $seccion->nombre],
             ]);
 
             return response()->json([
@@ -362,5 +363,164 @@ class ProfesionalHasPermisosController extends Controller
         return response()->json([
             'success' => true
         ]);
+    }
+
+    /**
+     * Lista las solicitudes de permiso PENDIENTES (rol Admin).
+     * Alimenta los badges del menú y la página de aprobaciones en app.
+     */
+    public function permisosPendientes(Request $request)
+    {
+        $authUser = $request->user();
+
+        if (!$authUser || $authUser->rol !== 'Admin') {
+            return response()->json([
+                'success' => false,
+                'message' => 'No autorizado',
+            ], 403);
+        }
+
+        $solicitudes = DB::table('solicitud_permisos as sp')
+            ->join('secciones as s', 's.id', '=', 'sp.id_seccion')
+            ->join('profesionals as p', 'p.id', '=', 'sp.id_profesional')
+            ->join('informacion_users as iu', 'iu.id', '=', 'p.id_infoUsuario')
+            ->where('sp.estado', 'pendiente')
+            ->where('s.nombre', 'not like', 'Backoffice_%')
+            ->orderBy('sp.created_at')
+            ->select(
+                'sp.id',
+                'sp.created_at',
+                'iu.name as profesional',
+                'p.id as id_profesional',
+                's.nombre as seccion',
+            )
+            ->get();
+
+        return response()->json([
+            'success' => true,
+            'data' => $solicitudes,
+        ]);
+    }
+
+    /**
+     * Aprueba o rechaza una solicitud de permiso desde la app (rol Admin),
+     * por id (la aprobación por token/email sigue disponible).
+     */
+    public function aprobarSolicitud(Request $request)
+    {
+        $authUser = $request->user();
+
+        if (!$authUser || $authUser->rol !== 'Admin') {
+            return response()->json([
+                'success' => false,
+                'message' => 'No autorizado',
+            ], 403);
+        }
+
+        $request->validate([
+            'id' => 'required|integer',
+            'aprobar' => 'required|boolean',
+        ]);
+
+        DB::beginTransaction();
+
+        try {
+            $solicitud = DB::table('solicitud_permisos')
+                ->where('id', $request->id)
+                ->where('estado', 'pendiente')
+                ->first();
+
+            if (!$solicitud) {
+                DB::rollBack();
+
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Solicitud no encontrada o ya gestionada',
+                ], 404);
+            }
+
+            if ($request->aprobar) {
+                $esBackoffice = DB::table('secciones')
+                    ->where('id', $solicitud->id_seccion)
+                    ->where('nombre', 'like', 'Backoffice_%')
+                    ->exists();
+
+                if ($esBackoffice) {
+                    DB::rollBack();
+
+                    return response()->json([
+                        'success' => false,
+                        'message' => 'La sección no es aprobable',
+                    ], 403);
+                }
+
+                $codigo = Str::random(6);
+
+                DB::table('profesional_has_permisos')->insert([
+                    'id_profesional' => $solicitud->id_profesional,
+                    'id_seccion'     => $solicitud->id_seccion,
+                    'fecha_inicio'   => now(),
+                    'usado'          => 0,
+                    'codigo'         => $codigo,
+                    'created_at'     => now(),
+                    'updated_at'     => now(),
+                ]);
+
+                DB::table('solicitud_permisos')
+                    ->where('id', $solicitud->id)
+                    ->update(['estado' => 'aprobado']);
+
+                $profesional = DB::table('profesionals')
+                    ->join('users', 'profesionals.id_infoUsuario', '=', 'users.id_infoUsuario')
+                    ->where('profesionals.id', $solicitud->id_profesional)
+                    ->select('users.correo')
+                    ->first();
+
+                if ($profesional && $profesional->correo) {
+                    try {
+                        Mail::to($profesional->correo)
+                            ->send(new PermisoAprobadoMail($codigo, $profesional->correo));
+                    } catch (\Throwable $mailError) {
+                        \Log::warning('Permiso aprobado pero el correo no pudo enviarse', [
+                            'solicitud' => $solicitud->id,
+                            'error' => $mailError->getMessage(),
+                        ]);
+                    }
+                }
+
+                Audit::log('permiso.aprobado', [
+                    'modelo' => 'solicitud_permisos',
+                    'modelo_id' => $solicitud->id,
+                    'descripcion' => 'Permiso aprobado desde la app',
+                    'datos' => ['id_profesional' => $solicitud->id_profesional, 'id_seccion' => $solicitud->id_seccion],
+                ]);
+            } else {
+                DB::table('solicitud_permisos')
+                    ->where('id', $solicitud->id)
+                    ->update(['estado' => 'rechazado']);
+
+                Audit::log('permiso.rechazado', [
+                    'modelo' => 'solicitud_permisos',
+                    'modelo_id' => $solicitud->id,
+                    'descripcion' => 'Solicitud rechazada desde la app',
+                    'datos' => ['id_profesional' => $solicitud->id_profesional, 'id_seccion' => $solicitud->id_seccion],
+                ]);
+            }
+
+            DB::commit();
+
+            return response()->json([
+                'success' => true,
+                'message' => $request->aprobar ? 'Permiso otorgado correctamente' : 'Solicitud rechazada',
+            ]);
+        } catch (\Exception $e) {
+            DB::rollBack();
+            \Log::error('Error al gestionar la solicitud de permiso', ['exception' => $e]);
+
+            return response()->json([
+                'success' => false,
+                'message' => 'Error al procesar la solicitud',
+            ]);
+        }
     }
 }

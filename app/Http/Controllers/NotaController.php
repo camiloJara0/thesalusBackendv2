@@ -14,6 +14,7 @@ use App\Models\Paciente;
 use App\Models\Profesional;
 use App\Models\InformacionUser;
 use App\Models\Analisis;
+use App\Services\Clinica\AtencionEscritor;
 use App\Support\Acceso;
 
 class NotaController extends Controller
@@ -130,6 +131,11 @@ class NotaController extends Controller
             }
 
 
+            // FASE 3: doble escritura (nota editada → sincronizar con diff)
+            if ($nota->id_analisis) {
+                app(AtencionEscritor::class)->replicar((int) $nota->id_analisis, 'sincronizar');
+            }
+
             DB::commit();
 
             return response()->json([
@@ -173,6 +179,9 @@ class NotaController extends Controller
             $nota->descripcionNota()->delete();
             $nota->delete();
             $analisis->delete();
+
+            // FASE 3: doble escritura (registro eliminado → anular atención)
+            app(AtencionEscritor::class)->replicar((int) $nota->id_analisis, 'anular');
 
             DB::commit();
 

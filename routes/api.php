@@ -1,4 +1,4 @@
-<?php
+﻿<?php
 
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
@@ -58,12 +58,14 @@ use App\Http\Controllers\Backoffice\AuditoriaController;
 use App\Http\Controllers\Backoffice\UsuariosController;
 use App\Http\Controllers\Backoffice\LimpiezaController;
 use App\Http\Controllers\Backoffice\RespaldosController;
+use App\Http\Controllers\Clinica\AtencionController;
+use App\Http\Controllers\Clinica\PlantillaController;
 
 Route::post('/v1/login', [UserController::class, 'login'])->middleware('throttle:5,1');
 Route::post('/v1/login/codigo-temporal', [UserController::class, 'loginCodigoTemporal'])->middleware('throttle:5,1');
-Route::post('/v1/recuperarContraseña', [UserController::class, 'verificacion'])->middleware('throttle:3,1');
-Route::post('/v1/cambiarContraseña', [UserController::class, 'verificarCodigo'])->middleware('throttle:5,1');
-Route::post('/v1/cambiarContraseñaPrimerVez', [UserController::class, 'verificarCodigoPrimerVez'])->middleware('throttle:5,1');
+Route::post('/v1/recuperarContraseÃ±a', [UserController::class, 'verificacion'])->middleware('throttle:3,1');
+Route::post('/v1/cambiarContraseÃ±a', [UserController::class, 'verificarCodigo'])->middleware('throttle:5,1');
+Route::post('/v1/cambiarContraseÃ±aPrimerVez', [UserController::class, 'verificarCodigoPrimerVez'])->middleware('throttle:5,1');
 Route::post('/v1/primerIngreso', [UserController::class, 'verificarUsuario'])->middleware('throttle:10,1');
 
 Route::middleware(['auth:sanctum', 'check.token.expiration'])->group(function () {
@@ -102,7 +104,7 @@ Route::middleware(['auth:sanctum', 'check.token.expiration'])->group(function ()
         Route::apiResource('/v1/movimientos', MovimientoController::class);
         // Route::apiResource('/v1/kardex', KardexController::class);
 
-        // Kardex dinámico
+        // Kardex dinÃ¡mico
         Route::get('/v1/kardex/plantilla', [KardexController::class, 'plantillas']);
         Route::get('/v1/kardex/plantilla/{id}', [KardexController::class, 'plantillaCampos']);
         Route::get('/v1/kardex/registros/{idPaciente}', [KardexController::class, 'registrosPaciente']);
@@ -138,22 +140,64 @@ Route::middleware(['auth:sanctum', 'check.token.expiration'])->group(function ()
         Route::post('/v1/variasCitas', [CitaController::class, 'variasCitas']);
         Route::get('/v1/citasDetalle/{id}', [CitaController::class, 'detalle']);
 
-        Route::get('/v1/analisisInicial', [HistoriaClinicaController::class, 'analisisInicial']);
-        Route::post('/v1/analisisPaciente', [HistoriaClinicaController::class, 'analisisPaciente']);
-        Route::get('/v1/analisis/{id}/completa', [HistoriaClinicaController::class, 'analisisCompleta']);
-        Route::post('/v1/analisisPaginado', [HistoriaClinicaController::class, 'analisisPaginado']);
-        Route::post('/v1/analisisFiltrado', [HistoriaClinicaController::class, 'analisisFiltrado']);
-        Route::get('/v1/filtrosAnalisis', [HistoriaClinicaController::class, 'filtrosAnalisis']);
+        // â”€â”€ FASE 4 (CORTE DE LECTURAS) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+        // Con CLINICA_LECTURAS_MOTOR=true los endpoints legacy de lectura se
+        // sirven desde el modelo hÃ­brido (adaptador con forma de respuesta
+        // idÃ©ntica). Rollback instantÃ¡neo: CLINICA_LECTURAS_MOTOR=false.
+        if (config('clinica.lecturas_via_motor')) {
+            Route::get('/v1/analisisInicial', [AtencionController::class, 'analisisInicial']);
+            Route::post('/v1/analisisPaciente', [AtencionController::class, 'analisisPaciente']);
+            Route::get('/v1/analisis/{id}/completa', [AtencionController::class, 'analisisCompleta']);
+            Route::post('/v1/analisisPaginado', [AtencionController::class, 'analisisPaginado']);
+            Route::post('/v1/analisisFiltrado', [AtencionController::class, 'analisisFiltrado']);
+            Route::get('/v1/filtrosAnalisis', [AtencionController::class, 'filtrosAnalisis']);
+            Route::get('/v1/traeDatosHistoria', [AtencionController::class, 'traeDatosHistoria']);
+        } else {
+            Route::get('/v1/analisisInicial', [HistoriaClinicaController::class, 'analisisInicial']);
+            Route::post('/v1/analisisPaciente', [HistoriaClinicaController::class, 'analisisPaciente']);
+            Route::get('/v1/analisis/{id}/completa', [HistoriaClinicaController::class, 'analisisCompleta']);
+            Route::post('/v1/analisisPaginado', [HistoriaClinicaController::class, 'analisisPaginado']);
+            Route::post('/v1/analisisFiltrado', [HistoriaClinicaController::class, 'analisisFiltrado']);
+            Route::get('/v1/filtrosAnalisis', [HistoriaClinicaController::class, 'filtrosAnalisis']);
+            Route::get('/v1/traeDatosHistoria', [HistoriaClinicaController::class, 'traeDatosHistoria']);
+        }
+        // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
         Route::post('/v1/diasAsignadosRestantes', [PlanManejoProcedimientoController::class, 'diasAsignadosRestantes']);
         Route::get('/v1/administradores', [UserController::class, 'administradores']);
         Route::post('/v1/administradores/{id}/codigo-acceso-temporal', [UserController::class, 'generarCodigoAccesoTemporal'])->middleware('throttle:10,1');
+
+        // â”€â”€ MODELO HÃBRIDO (Fase 2): lectura desde `atenciones`, misma forma de
+        // respuesta que los endpoints legacy de HistoriaClinicaController.
+        // Conviven hasta el corte; entonces las rutas legacy se redirigen aquÃ­. â”€â”€
+        Route::get('/v1/atenciones/traeDatosHistoria', [AtencionController::class, 'traeDatosHistoria']);
+        Route::get('/v1/atenciones/analisisInicial', [AtencionController::class, 'analisisInicial']);
+        Route::post('/v1/atenciones/analisisPaciente', [AtencionController::class, 'analisisPaciente']);
+        Route::post('/v1/atenciones/analisisPaginado', [AtencionController::class, 'analisisPaginado']);
+        Route::post('/v1/atenciones/analisisFiltrado', [AtencionController::class, 'analisisFiltrado']);
+        Route::get('/v1/atenciones/analisisCompleta/{id}', [AtencionController::class, 'analisisCompleta']);
+        Route::get('/v1/atenciones/filtrosAnalisis', [AtencionController::class, 'filtrosAnalisis']);
+
+        // â”€â”€ Motor de plantillas hÃ­bridas â”€â”€
+        // Registro clÃ­nico vÃ­a plantilla dinÃ¡mica (profesionales)
+        Route::post('/v1/atenciones/guardar', [AtencionController::class, 'guardar'])->middleware('throttle:30,1');
+        // Borradores de atenciones (estado 'borrador' sin id_analisis; visibles solo a su autor)
+        Route::get('/v1/atenciones/borradores', [AtencionController::class, 'borradores']);
+        // DefiniciÃ³n vigente de la plantilla de un servicio (formularios dinÃ¡micos)
+        Route::get('/v1/atenciones/plantilla/servicio/{idServicio}', [PlantillaController::class, 'porServicio']);
+
+        // â”€â”€ DiseÃ±ador de plantillas (SOLO DESARROLLADORES: rol SuperAdmin,
+        // validado dentro del controlador) â”€â”€
+        Route::get('/v1/atenciones/plantillas', [PlantillaController::class, 'index']);
+        Route::get('/v1/atenciones/plantillas/{id}', [PlantillaController::class, 'show']);
+        Route::post('/v1/atenciones/plantillas', [PlantillaController::class, 'store'])->middleware('throttle:10,1');
+        Route::post('/v1/atenciones/plantillas/{id}/version', [PlantillaController::class, 'crearVersion'])->middleware('throttle:10,1');
         Route::get('/v1/secciones', [SeccionesController::class, 'index']);
         Route::get('/v1/dashboard', [DashboardController::class, 'dashboard']);
         Route::post('/v1/logout', [UserController::class, 'logout'])->middleware('throttle:3,1');
 
         // Traer grupos de tablas
-        Route::get('/v1/traeDatosHistoria', [HistoriaClinicaController::class, 'traeDatosHistoria']);
+        // (traeDatosHistoria se define arriba segÃºn CLINICA_LECTURAS_MOTOR)
         Route::post('/v1/pacientesConHistoria', [HistoriaClinicaController::class, 'pacientesConHistoria']);
         Route::get('/v1/traeDatosPlanManejo', [HistoriaClinicaController::class, 'traeDatosPlanManejo']);
         Route::get('/v1/miPerfil', [UserController::class, 'miPerfil']);
@@ -162,6 +206,7 @@ Route::middleware(['auth:sanctum', 'check.token.expiration'])->group(function ()
         Route::get('/v1/traeKardex', [PacienteController::class, 'traeKardex']);
         Route::get('/v1/pacientePerfil/{id}', [PacienteController::class, 'perfil']);
         Route::get('/v1/traeProfesionales', [ProfesionalController::class, 'traeProfesionales']);
+        Route::get('/v1/profesionalPerfil/{id}', [ProfesionalController::class, 'perfil']);
         Route::get('/v1/profesionalesInactivos', [ProfesionalController::class, 'profesionalesInactivos']);
 
         // Generacion de PDF
@@ -184,9 +229,17 @@ Route::middleware(['auth:sanctum', 'check.token.expiration'])->group(function ()
         Route::post('/v1/aprobarPermiso', [ProfesionalHasPermisosController::class, 'aprobarPermiso'])->middleware('throttle:10,1');
         Route::post('/v1/verificarPermisos', [ProfesionalHasPermisosController::class, 'verificarPermisos'])->middleware('throttle:30,1');
         Route::post('/v1/consumirPermiso', [ProfesionalHasPermisosController::class, 'consumirPermiso'])->middleware('throttle:10,1');
+        Route::get('/v1/permisosPendientes', [ProfesionalHasPermisosController::class, 'permisosPendientes'])->middleware('throttle:30,1');
+        Route::post('/v1/aprobarPermisoSolicitud', [ProfesionalHasPermisosController::class, 'aprobarSolicitud'])->middleware('throttle:10,1');
 
         //Importaciones
-        Route::post('/v1/importarInsumos', [InsumoController::class, 'importar'])->middleware('throttle:5,1');
+        Route::post('/v1/importarInsumos', [InsumoController::class,
+'importar'])->middleware('throttle:5,1');
+
+        // Hoja de vida de equipos (subida a S3 + URL en info_equipos)
+        Route::post('/v1/insumos/{insumo}/hojaVida', [InsumoController::class, 'subirHojaVida'])->middleware('throttle:10,1');
+        Route::get('/v1/insumos/{insumo}/hojaVida/descargar', [InsumoController::class, 'descargarHojaVida']);
+        Route::delete('/v1/insumos/{insumo}/hojaVida', [InsumoController::class, 'eliminarHojaVida']);
         Route::post('/v1/insumosPrestados', [MovimientoController::class, 'insumosPrestados']);
         Route::get('/v1/imprimirComoDato/{id}', [PlanManejoMedicamentoController::class, 'imprimirComodato']);
 });
@@ -196,7 +249,7 @@ Route::middleware(['auth:sanctum', 'check.token.expiration'])->group(function ()
 | Backoffice de desarrolladores (solo SuperAdmin)
 |--------------------------------------------------------------------------
 | Doble gate: backoffice.access (rol SuperAdmin) + permiso:Backoffice_*.
-| Alta de SuperAdmin solo vía comando artisan superadmin:assign.
+| Alta de SuperAdmin solo vÃ­a comando artisan superadmin:assign.
 */
 Route::middleware(['auth:sanctum', 'check.token.expiration', 'backoffice.access'])
     ->prefix('v1/backoffice')

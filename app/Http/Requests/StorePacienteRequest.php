@@ -14,21 +14,24 @@ class StorePacienteRequest extends FormRequest
     public function rules()
     {
         return [
+            // Registro rápido (Bahmni-style): obligatorios solo nombre,
+            // documento, EPS y contacto. El resto se completa después
+            // desde Pacientes (columnas informacion_users son nullable).
             'info_usuario.name' => 'required|string|max:255',
             'info_usuario.No_document' => 'required|integer',
             'info_usuario.type_doc' => 'required|string|max:50',
             'info_usuario.celular' => 'required|integer',
             'info_usuario.telefono' => 'nullable|integer',
-            'info_usuario.nacimiento' => 'required|date',
-            'info_usuario.direccion' => 'required|string|max:255',
-            'info_usuario.municipio' => 'required|string|max:100',
-            'info_usuario.departamento' => 'required|string|max:100',
-            'info_usuario.barrio' => 'required|string|max:100',
-            'info_usuario.zona' => 'required|string|max:50',
+            'info_usuario.nacimiento' => 'nullable|date',
+            'info_usuario.direccion' => 'nullable|string|max:255',
+            'info_usuario.municipio' => 'nullable|string|max:100',
+            'info_usuario.departamento' => 'nullable|string|max:100',
+            'info_usuario.barrio' => 'nullable|string|max:100',
+            'info_usuario.zona' => 'nullable|string|max:50',
             'id_eps' => 'required|exists:eps,id',
-            'genero' => 'required|string|max:50',
-            'sexo' => 'required|string|max:50',
-            'regimen' => 'required|string|max:50',
+            'genero' => 'nullable|string|max:50',
+            'sexo' => 'nullable|string|max:50',
+            'regimen' => 'nullable|string|max:50',
             'vulnerabilidad' => 'nullable|string|max:255',
         ];
     }
