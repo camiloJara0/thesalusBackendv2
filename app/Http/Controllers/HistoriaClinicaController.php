@@ -1759,7 +1759,7 @@ class HistoriaClinicaController extends Controller
         |------------------------------------------------------------------
         */
         $puedeEnLinea = $almacen->disponible()
-            && $total <= max(1, (int) config('exports.sync_max_pdf', 1000))
+            && $total <= max(1, (int) config('exports.sync_max_pdf', 500))
             && $filas->every(fn ($fila) => !empty($fila->pdf_almacenado));
 
         if ($puedeEnLinea) {
