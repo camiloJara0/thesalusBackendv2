@@ -6,6 +6,7 @@ use App\Models\Analisis;
 use App\Models\Paciente;
 use App\Models\Profesional;
 use App\Support\Acceso;
+use App\Support\FechaRegistro;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Auth;
@@ -204,6 +205,12 @@ class PdfExportService
             ? ($contexto['convenios'][$idPaciente] ?? collect())->first()
             : null;
 
+        // Fecha/hora del registro (modelo actual: atenciones.valores).
+        // Las vistas hacen fallback a created_at para registros legacy.
+        $registroAtencion = FechaRegistro::deAtencion($analisis->id);
+        $fechaRegistro = $registroAtencion['fecha'] ?? null;
+        $horaRegistro = $registroAtencion['hora'] ?? null;
+
         switch ($servicio) {
             case 'Evolucion':
                 return [
@@ -215,7 +222,9 @@ class PdfExportService
                         'analisis',
                         'medicamentos',
                         'convenios',
-                        'examenFisico'
+                        'examenFisico',
+                        'fechaRegistro',
+                        'horaRegistro'
                     ),
                 ];
 
@@ -228,7 +237,9 @@ class PdfExportService
                         'diagnosticos',
                         'analisis',
                         'medicamentos',
-                        'convenios'
+                        'convenios',
+                        'fechaRegistro',
+                        'horaRegistro'
                     ),
                 ];
 
@@ -245,7 +256,9 @@ class PdfExportService
                         'medicamentos',
                         'procedimientos',
                         'convenios',
-                        'enfermedades'
+                        'enfermedades',
+                        'fechaRegistro',
+                        'horaRegistro'
                     ),
                 ];
 

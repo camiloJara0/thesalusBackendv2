@@ -33,6 +33,7 @@ use App\Services\ExportConcurrencyService;
 use App\Services\Clinica\AtencionEscritor;
 use App\Support\Acceso;
 use App\Support\CitaAuditoria;
+use App\Support\FechaRegistro;
 
 use Illuminate\Support\Facades\Storage;
 
@@ -1101,12 +1102,19 @@ class HistoriaClinicaController extends Controller
         $examenFisico = DB::table('examen_fisicos')
             ->where('id_analisis', $analisis->id)
             ->first();
-            
+
+        // Fecha/hora del registro (modelo actual: atenciones.valores).
+        // La vista hace fallback a created_at para registros legacy.
+        $registroAtencion = FechaRegistro::deAtencion($analisis->id);
+        $fechaRegistro = $registroAtencion['fecha'] ?? null;
+        $horaRegistro = $registroAtencion['hora'] ?? null;
+
         $pdfs = [];
 
         // PDF principal
         $pdfEvolucion = Pdf::loadView('pdf.evolucion', compact(
-            'paciente','profesional','diagnosticos','analisis','medicamentos', 'convenios', 'examenFisico'
+            'paciente','profesional','diagnosticos','analisis','medicamentos', 'convenios', 'examenFisico',
+            'fechaRegistro', 'horaRegistro'
         ))->output();
         $tmpEvolucion = tempnam(sys_get_temp_dir(), 'pdf');
         file_put_contents($tmpEvolucion, $pdfEvolucion);
@@ -1114,7 +1122,7 @@ class HistoriaClinicaController extends Controller
 
         // Si hay medicamentos
         if ($medicamentos->count() > 0) {
-            $pdfFormula = Pdf::loadView('pdf.formulaMedica', compact('paciente','profesional','medicamentos','analisis', 'convenios', 'diagnosticos'))->output();
+            $pdfFormula = Pdf::loadView('pdf.formulaMedica', compact('paciente','profesional','medicamentos','analisis', 'convenios', 'diagnosticos', 'fechaRegistro', 'horaRegistro'))->output();
             $tmpFormula = tempnam(sys_get_temp_dir(), 'pdf');
             file_put_contents($tmpFormula, $pdfFormula);
             $pdfs[] = $tmpFormula;
@@ -1179,11 +1187,18 @@ class HistoriaClinicaController extends Controller
             ->select('convenios.*')
             ->first();
 
+        // Fecha/hora del registro (modelo actual: atenciones.valores).
+        // La vista hace fallback a created_at para registros legacy.
+        $registroAtencion = FechaRegistro::deAtencion($analisis->id);
+        $fechaRegistro = $registroAtencion['fecha'] ?? null;
+        $horaRegistro = $registroAtencion['hora'] ?? null;
+
         $pdfs = [];
 
         // PDF principal
         $pdfTrabajoSocial = Pdf::loadView('pdf.trabajoSocial', compact(
-            'paciente','profesional','diagnosticos','analisis','medicamentos', 'convenios'
+            'paciente','profesional','diagnosticos','analisis','medicamentos', 'convenios',
+            'fechaRegistro', 'horaRegistro'
         ))->output();
         $tmpTrabajoSocial = tempnam(sys_get_temp_dir(), 'pdf');
         file_put_contents($tmpTrabajoSocial, $pdfTrabajoSocial);
@@ -1191,7 +1206,7 @@ class HistoriaClinicaController extends Controller
 
         // Si hay medicamentos
         if ($medicamentos->count() > 0) {
-            $pdfFormula = Pdf::loadView('pdf.formulaMedica', compact('paciente','profesional','medicamentos','analisis', 'convenios', 'diagnosticos'))->output();
+            $pdfFormula = Pdf::loadView('pdf.formulaMedica', compact('paciente','profesional','medicamentos','analisis', 'convenios', 'diagnosticos', 'fechaRegistro', 'horaRegistro'))->output();
             $tmpFormula = tempnam(sys_get_temp_dir(), 'pdf');
             file_put_contents($tmpFormula, $pdfFormula);
             $pdfs[] = $tmpFormula;
@@ -1273,12 +1288,18 @@ class HistoriaClinicaController extends Controller
             ->first();
 
 
+        // Fecha/hora del registro (modelo actual: atenciones.valores).
+        $registroAtencion = FechaRegistro::deAtencion($analisis->id);
+        $fechaRegistro = $registroAtencion['fecha'] ?? null;
+        $horaRegistro = $registroAtencion['hora'] ?? null;
+
         $pdfs = [];
 
         // PDF principal
         $pdfMedicina = Pdf::loadView('pdf.medicina', compact(
             'paciente','profesional','diagnosticos','analisis',
-            'antecedentes','examenFisico','enfermedades','medicamentos','procedimientos', 'convenios'
+            'antecedentes','examenFisico','enfermedades','medicamentos','procedimientos', 'convenios',
+            'fechaRegistro', 'horaRegistro'
         ))->output();
         $tmpMedicina = tempnam(sys_get_temp_dir(), 'pdf');
         file_put_contents($tmpMedicina, $pdfMedicina);
@@ -1286,7 +1307,7 @@ class HistoriaClinicaController extends Controller
 
         // Si hay medicamentos
         if ($medicamentos->count() > 0) {
-            $pdfFormula = Pdf::loadView('pdf.formulaMedica', compact('paciente','profesional','medicamentos','analisis', 'convenios', 'diagnosticos'))->output();
+            $pdfFormula = Pdf::loadView('pdf.formulaMedica', compact('paciente','profesional','medicamentos','analisis', 'convenios', 'diagnosticos', 'fechaRegistro', 'horaRegistro'))->output();
             $tmpFormula = tempnam(sys_get_temp_dir(), 'pdf');
             file_put_contents($tmpFormula, $pdfFormula);
             $pdfs[] = $tmpFormula;

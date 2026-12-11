@@ -69,7 +69,7 @@
                 <th style="width:30%; text-align:right; font-size:10px;">
                     <p>Código:  </p>
                     <p>Versión:  </p>
-                    <p>Fecha: {{ $analisis->created_at->format('Y-m-d') }}</p>
+                    <p>Fecha: {{ ($fechaRegistro ?? null) ? \Carbon\Carbon::parse($fechaRegistro)->format('Y-m-d') : $analisis->created_at->format('Y-m-d') }}@if(!empty($horaRegistro)) {{ $horaRegistro }}@endif</p>
                     <p>Página: <span class="pagenum"></span></p>
                 </th>
             </tr>

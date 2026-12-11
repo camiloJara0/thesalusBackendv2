@@ -302,7 +302,7 @@
 
                         <tr>
                             <td><strong>Fecha</strong></td>
-                            <td style="color: #000000;">{{ \Carbon\Carbon::parse($analisis->created_at)->format('Y/m/d') ?? now()->format('Y-m-d') }}</td>
+                            <td style="color: #000000;">{{ ($fechaRegistro ?? null) ? \Carbon\Carbon::parse($fechaRegistro)->format('Y/m/d') : \Carbon\Carbon::parse($analisis->created_at)->format('Y/m/d') }}@if(!empty($horaRegistro)) {{ $horaRegistro }}@endif</td>
                         </tr>
 
                         <tr>

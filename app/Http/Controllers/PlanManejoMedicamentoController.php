@@ -286,9 +286,15 @@ class PlanManejoMedicamentoController extends Controller
             ->first();
 
 
+        // Fecha/hora del registro (modelo actual: atenciones.valores).
+        // La vista hace fallback a created_at para registros legacy.
+        $registroAtencion = \App\Support\FechaRegistro::deAtencion($analisis->id);
+        $fechaRegistro = $registroAtencion['fecha'] ?? null;
+        $horaRegistro = $registroAtencion['hora'] ?? null;
+
         $fileName = 'Formula_' . $profesional->name . '_' . $analisis->created_at . '.pdf';
 
-        $pdf = Pdf::loadView('pdf.formulaMedica', compact('paciente','profesional','analisis','medicamentos','convenios','diagnosticos'));
+        $pdf = Pdf::loadView('pdf.formulaMedica', compact('paciente','profesional','analisis','medicamentos','convenios','diagnosticos','fechaRegistro','horaRegistro'));
         return response($pdf->output(), 200)
             ->header('Content-Type', 'application/pdf')
             ->header('Access-Control-Allow-Origin', '*')

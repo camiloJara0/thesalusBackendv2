@@ -303,7 +303,7 @@ $signos = json_decode($examenFisico?->signosVitales ?? '{}', true);
 
                         <tr>
                             <td><strong>Fecha</strong></td>
-                            <td style="color: #000000;">{{ $analisis->created_at->format('Y-m-d') }}</td>
+                            <td style="color: #000000;">{{ ($fechaRegistro ?? null) ? \Carbon\Carbon::parse($fechaRegistro)->format('Y-m-d') : $analisis->created_at->format('Y-m-d') }}@if(!empty($horaRegistro)) {{ $horaRegistro }}@endif</td>
                         </tr>
 
                         <tr>
