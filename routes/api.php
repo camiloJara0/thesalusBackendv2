@@ -63,9 +63,9 @@ use App\Http\Controllers\Clinica\PlantillaController;
 
 Route::post('/v1/login', [UserController::class, 'login'])->middleware('throttle:5,1');
 Route::post('/v1/login/codigo-temporal', [UserController::class, 'loginCodigoTemporal'])->middleware('throttle:5,1');
-Route::post('/v1/recuperarContraseÃ±a', [UserController::class, 'verificacion'])->middleware('throttle:3,1');
-Route::post('/v1/cambiarContraseÃ±a', [UserController::class, 'verificarCodigo'])->middleware('throttle:5,1');
-Route::post('/v1/cambiarContraseÃ±aPrimerVez', [UserController::class, 'verificarCodigoPrimerVez'])->middleware('throttle:5,1');
+Route::post('/v1/recuperarContraseña', [UserController::class, 'verificacion'])->middleware('throttle:3,1');
+Route::post('/v1/cambiarContraseña', [UserController::class, 'verificarCodigo'])->middleware('throttle:5,1');
+Route::post('/v1/cambiarContraseñaPrimerVez', [UserController::class, 'verificarCodigoPrimerVez'])->middleware('throttle:5,1');
 Route::post('/v1/primerIngreso', [UserController::class, 'verificarUsuario'])->middleware('throttle:10,1');
 
 Route::middleware(['auth:sanctum', 'check.token.expiration'])->group(function () {
