@@ -11,7 +11,42 @@ $etiquetasSignos = [
     'exudado_purulento' => 'Exudado purulento', 'ninguno' => 'Sin signos de infección',
 ];
 $etiquetasOlor = ['sin_olor' => 'Sin olor', 'leve' => 'Con olor leve', 'fetido' => 'Fétido'];
-$signos = collect($valores['signos_infeccion'] ?? [])->map(fn ($s) => $etiquetasSignos[$s] ?? $s)->implode(', ');
+
+/**
+ * Normalizador: cualquier valor del motor (escalar, multiselect con array,
+ * booleano) a texto seguro para {{ }} (htmlspecialchars exige string).
+ */
+$texto = function ($valor, $porDefecto = 'N/A') {
+    if ($valor === null || $valor === '' || $valor === []) {
+        return $porDefecto;
+    }
+    if (is_bool($valor)) {
+        return $valor ? 'Sí' : 'No';
+    }
+    if (is_array($valor)) {
+        $partes = collect($valor)->map(function ($v) {
+            if (is_scalar($v)) return (string) $v;
+            if (is_array($v)) return implode(' · ', collect($v)->filter(fn ($x) => is_scalar($x))->all());
+            return '';
+        })->filter(fn ($p) => $p !== '')->all();
+
+        return $partes ? implode(', ', $partes) : $porDefecto;
+    }
+
+    return (string) $valor;
+};
+
+// Campos con etiquetas: solo aplican el mapa si el valor es escalar
+$valorMapa = function (array $etiquetas, $valor, $porDefecto = 'N/A') use ($texto) {
+    return is_scalar($valor) ? ($etiquetas[$valor] ?? (string) $valor) : $texto($valor, $porDefecto);
+};
+
+$signos = collect($valores['signos_infeccion'] ?? [])
+    ->map(fn ($s) => is_scalar($s) ? ($etiquetasSignos[$s] ?? $s) : '')->filter()->implode(', ');
+$complejidadTexto = $valorMapa($etiquetasComplejidad, $valores['complejidad'] ?? null);
+$secrecionTexto = $valorMapa($etiquetasSecrecion, $valores['secrecion_cantidad'] ?? null);
+$compromisoTexto = $valorMapa($etiquetasCompromiso, $valores['compromiso'] ?? null);
+$olorTexto = $valorMapa($etiquetasOlor, $valores['olor'] ?? null);
 // Los procedimientos se escriben en la tabla legacy plan_manejo_procedimientos
 // (grupo estándar del motor) → se leen desde la relación del análisis.
 $procedimientosHerida = $analisis->procedimientos ?? collect();
@@ -131,7 +166,7 @@ $procedimientosHerida = $analisis->procedimientos ?? collect();
                         </tr>
                         <tr>
                             <td><strong>Fecha</strong></td>
-                            <td style="color:#000000;">{{ $valores['fecha_valoracion'] ?? now()->format('Y-m-d') }}</td>
+                            <td style="color:#000000;">{{ $texto($valores['fecha_valoracion'] ?? null, now()->format('Y-m-d')) }}</td>
                         </tr>
                         <tr>
                             <td><strong>Página</strong></td>
@@ -181,29 +216,29 @@ $procedimientosHerida = $analisis->procedimientos ?? collect();
     <h3>CARACTERÍSTICAS DE LA HERIDA</h3>
     <table>
         <tr>
-            <td><strong class="label">Tipo de herida / ubicación:</strong> {{ $valores['tipo_herida'] ?? 'N/A' }}</td>
+            <td><strong class="label">Tipo de herida / ubicación:</strong> {{ $texto($valores['tipo_herida'] ?? null) }}</td>
         </tr>
         <tr>
-            <td><strong class="label">Complejidad:</strong> {{ $etiquetasComplejidad[$valores['complejidad']] ?? ($valores['complejidad'] ?? 'N/A') }}</td>
-            <td><strong class="label">Dimensión (longitud):</strong> {{ $valores['dimension'] ?? 'N/A' }} cm</td>
+            <td><strong class="label">Complejidad:</strong> {{ $complejidadTexto }}</td>
+            <td><strong class="label">Dimensión (longitud):</strong> {{ $texto($valores['dimension'] ?? null) }} cm</td>
         </tr>
         <tr>
-            <td><strong class="label">Secreción (cantidad):</strong> {{ $etiquetasSecrecion[$valores['secrecion_cantidad']] ?? ($valores['secrecion_cantidad'] ?? 'N/A') }}</td>
-            <td><strong class="label">Compromiso:</strong> {{ $etiquetasCompromiso[$valores['compromiso']] ?? ($valores['compromiso'] ?? 'N/A') }}</td>
+            <td><strong class="label">Secreción (cantidad):</strong> {{ $secrecionTexto }}</td>
+            <td><strong class="label">Compromiso:</strong> {{ $compromisoTexto }}</td>
         </tr>
     </table>
 
     <!-- TEJIDO, EXUDADO Y PROFUNDIDAD -->
-    @if(!empty($valores['tejido']) || !empty($valores['exudado']) || isset($valores['profundidad']))
+    @if(!empty($valores['tejido']) || !empty($valores['exudado']) || isset($valores['profundidad']) || isset($valores['olor']))
     <h3>TEJIDO, EXUDADO Y PROFUNDIDAD</h3>
     <table>
         <tr>
-            <td width="50%"><strong class="label">Tejido:</strong> {{ $valores['tejido'] ?? 'N/A' }}</td>
-            <td><strong class="label">Exudado:</strong> {{ $valores['exudado'] ?? 'N/A' }}</td>
+            <td width="50%"><strong class="label">Tejido:</strong> {{ $texto($valores['tejido'] ?? null) }}</td>
+            <td><strong class="label">Exudado:</strong> {{ $texto($valores['exudado'] ?? null) }}</td>
         </tr>
         <tr>
-            <td><strong class="label">Profundidad:</strong> {{ isset($valores['profundidad']) ? $valores['profundidad'].' cm' : 'N/A' }}</td>
-            <td><strong class="label">Olor:</strong> {{ $etiquetasOlor[$valores['olor']] ?? ($valores['olor'] ?? 'N/A') }}</td>
+            <td><strong class="label">Profundidad:</strong> {{ isset($valores['profundidad']) ? $texto($valores['profundidad']).' cm' : 'N/A' }}</td>
+            <td><strong class="label">Olor:</strong> {{ $olorTexto }}</td>
         </tr>
     </table>
     @endif
@@ -214,7 +249,7 @@ $procedimientosHerida = $analisis->procedimientos ?? collect();
     <table>
         <tr>
             <td width="50%"><strong class="label">Signos de infección:</strong> {{ $signos ?: 'Ninguno' }}</td>
-            <td><strong class="label">Piel circundante:</strong> {{ $valores['piel_circundante'] ?? 'N/A' }}</td>
+            <td><strong class="label">Piel circundante:</strong> {{ $texto($valores['piel_circundante'] ?? null) }}</td>
         </tr>
     </table>
     @endif
@@ -224,7 +259,7 @@ $procedimientosHerida = $analisis->procedimientos ?? collect();
     <h3>ESCALA DE DOLOR</h3>
     <table>
         <tr>
-            <td><strong class="label">EVA (0-10):</strong> {{ $valores['escala_dolor'] }}</td>
+            <td><strong class="label">EVA (0-10):</strong> {{ $texto($valores['escala_dolor']) }}</td>
         </tr>
     </table>
     @endif
@@ -234,8 +269,25 @@ $procedimientosHerida = $analisis->procedimientos ?? collect();
     <h3>EXAMEN FÍSICO Y OBSERVACIONES</h3>
     <table>
         <tr>
-            <td width="50%"><strong class="label">Examen físico:</strong> {{ $valores['examen_fisico'] ?? 'N/A' }}</td>
-            <td><strong class="label">Observaciones:</strong> {{ $analisis->observacion ?? 'N/A' }}</td>
+            <td width="50%"><strong class="label">Examen físico:</strong>
+                @php $ef = $valores['examen_fisico'] ?? null; @endphp
+                @if(is_array($ef))
+                    {{-- Estructura {peso, altura, signosVitales} del motor --}}
+                    Peso: {{ $texto($ef['peso'] ?? null) }} kg ·
+                    Altura: {{ $texto($ef['altura'] ?? null) }} cm
+                    @if(!empty($ef['signosVitales']))
+                        @php $sv = $ef['signosVitales']; @endphp
+                        <br />TA: {{ $texto($sv['ta'] ?? null) }} ·
+                        FC: {{ $texto($sv['fc'] ?? null) }} ·
+                        FR: {{ $texto($sv['fr'] ?? null) }} ·
+                        T: {{ $texto($sv['t'] ?? null) }} ·
+                        SatO2: {{ $texto($sv['SATo2'] ?? null) }}
+                    @endif
+                @else
+                    {{ $texto($ef) }}
+                @endif
+            </td>
+            <td><strong class="label">Observaciones:</strong> {{ $texto($analisis->observacion ?? null) }}</td>
         </tr>
     </table>
     @endif
@@ -244,10 +296,10 @@ $procedimientosHerida = $analisis->procedimientos ?? collect();
     <h3>PLAN DE MANEJO Y OBJETIVOS</h3>
     <table>
         <tr>
-            <td><strong class="label">Plan de manejo:</strong> {{ $analisis->tratamiento ?? 'N/A' }}</td>
+            <td><strong class="label">Plan de manejo:</strong> {{ $texto($analisis->tratamiento ?? null) }}</td>
         </tr>
         <tr>
-            <td><strong class="label">Objetivos:</strong> {{ $valores['objetivos'] ?? 'N/A' }}</td>
+            <td><strong class="label">Objetivos:</strong> {{ $texto($valores['objetivos'] ?? null) }}</td>
         </tr>
     </table>
 

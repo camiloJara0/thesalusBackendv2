@@ -226,6 +226,10 @@ Route::middleware(['auth:sanctum', 'check.token.expiration'])->group(function ()
         Route::get('/v1/Medicina/{id}/pdf', [HistoriaClinicaController::class, 'imprimirMedicina']);
         Route::get('/v1/Formula/{id}/pdf', [PlanManejoMedicamentoController::class, 'imprimirFormulaMedica']);
         Route::get('/v1/Tratamiento/{id}/pdf', [PlanManejoMedicamentoController::class, 'imprimirTratamiento']);
+        // Plantillas del motor (Cuidado del Paciente y Valoración de Heridas):
+        // el servicio se resuelve desde el propio registro
+        Route::get('/v1/Cuidado del Paciente/{id}/pdf', [AtencionController::class, 'imprimir']);
+        Route::get('/v1/Valoración de Heridas/{id}/pdf', [AtencionController::class, 'imprimir']);
 
         //Permisos
         Route::post('/v1/solicitarPermiso', [ProfesionalHasPermisosController::class, 'solicitarPermiso'])->middleware('throttle:3,1');

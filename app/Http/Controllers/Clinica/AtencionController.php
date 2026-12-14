@@ -3,7 +3,10 @@
 namespace App\Http\Controllers\Clinica;
 
 use App\Http\Controllers\Controller;
+use App\Models\Analisis;
 use App\Services\Clinica\HistoriaHydrator;
+use App\Services\PdfAlmacenService;
+use App\Services\PdfExportService;
 use App\Support\Acceso;
 use Illuminate\Http\Request;
 
@@ -199,5 +202,71 @@ class AtencionController extends Controller
         }
 
         return response()->json($resultado['data'], 201);
+    }
+
+    /**
+     * PDF individual de las plantillas del motor (Cuidado del Paciente y
+     * Valoración de Heridas). Mismo mecanismo que {Servicio}/{id}/pdf de los
+     * demás servicios: reutiliza el PDF almacenado en S3 y, si no existe,
+     * lo genera con la lógica ÚNICA (PdfExportService::renderizarDocumento)
+     * y lo sube al repositorio para futuras exportaciones.
+     */
+    public function imprimir($id)
+    {
+        $analisis = Analisis::with('servicio')->find($id);
+
+        if (!$analisis) {
+            return response()->json(['success' => false, 'message' => 'Registro clinico no encontrado'], 404);
+        }
+
+        $plantilla = $analisis->servicio->plantilla ?? null;
+
+        if (!in_array($plantilla, ['Cuidado del Paciente', 'Valoración de Heridas'], true)) {
+            return response()->json(['success' => false, 'message' => 'Servicio no válido para este endpoint'], 400);
+        }
+
+        if (!Acceso::puedeVerAnalisis((int) $analisis->id)) {
+            return response()->json(['success' => false, 'message' => 'No autorizado para acceder a este registro clinico'], 403);
+        }
+
+        $exportador = app(PdfExportService::class);
+        $almacen = app(PdfAlmacenService::class);
+
+        $bytes = null;
+        $nombre = $exportador->construirNombre($plantilla, $analisis);
+
+        // 1) Reutilizar el PDF almacenado en el repositorio (S3)
+        if ($almacen->disponible() && $almacen->existe($analisis)) {
+            $tmp = tempnam(sys_get_temp_dir(), 'pdf');
+            if ($tmp && $almacen->descargarA($analisis, $tmp)) {
+                $bytes = @file_get_contents($tmp);
+                @unlink($tmp);
+            }
+        }
+
+        // 2) Generar con la lógica única y almacenar para futuras exportaciones
+        if ($bytes === null || $bytes === false) {
+            $lista = $exportador->cargarAnalisis([$analisis->id]);
+            $documento = $lista->isNotEmpty()
+                ? $exportador->renderizarDocumento($lista->first(), $exportador->construirContexto($lista))
+                : null;
+
+            if ($documento === null) {
+                return response()->json(['success' => false, 'message' => 'No fue posible generar el PDF'], 500);
+            }
+
+            $bytes = $documento['bytes'];
+            $nombre = $documento['nombre'];
+
+            if ($almacen->disponible()) {
+                $almacen->almacenarBytes($analisis, $bytes);
+            }
+        }
+
+        return response($bytes, 200)
+            ->header('Content-Type', 'application/pdf')
+            ->header('Access-Control-Allow-Origin', '*')
+            ->header('Access-Control-Expose-Headers', 'Content-Disposition')
+            ->header('Content-Disposition', 'attachment; filename="' . $nombre . '"');
     }
 }

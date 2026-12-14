@@ -34,6 +34,37 @@ $filaTurno = ($detalles['turno'] ?? collect())->first();
 $tipoTurno = $filaTurno->extras['tipo_turno'] ?? ($valores['turno'] ?? null);
 $confirmacionTurno = $filaTurno->extras['confirmacion_turno'] ?? ($valores['confirmacion'] ?? null);
 $observacionTurno = $filaTurno->extras['observacion'] ?? ($valores['observacion_cuidador'] ?? null);
+
+/**
+ * Normalizador: cualquier valor del motor (escalar, multiselect con array,
+ * booleano) a texto seguro para {{ }} (htmlspecialchars exige string).
+ */
+$texto = function ($valor, $porDefecto = 'N/A') {
+    if ($valor === null || $valor === '' || $valor === []) {
+        return $porDefecto;
+    }
+    if (is_bool($valor)) {
+        return $valor ? 'Sí' : 'No';
+    }
+    if (is_array($valor)) {
+        $partes = collect($valor)->map(function ($v) {
+            if (is_scalar($v)) return (string) $v;
+            if (is_array($v)) return implode(' · ', collect($v)->filter(fn ($x) => is_scalar($x))->all());
+            return '';
+        })->filter(fn ($p) => $p !== '')->all();
+
+        return $partes ? implode(', ', $partes) : $porDefecto;
+    }
+
+    return (string) $valor;
+};
+
+// Campos con etiquetas: solo aplican el mapa si el valor es escalar
+$valorMapa = function (array $etiquetas, $valor, $porDefecto = 'N/A') use ($texto) {
+    return is_scalar($valor) ? ($etiquetas[$valor] ?? (string) $valor) : $texto($valor, $porDefecto);
+};
+$tipoTurnoTexto = $valorMapa($etiquetasTurno, $tipoTurno);
+$confirmacionTurnoTexto = $valorMapa($etiquetasConfirmacion, $confirmacionTurno);
 @endphp
 
 <head>
@@ -152,7 +183,7 @@ $observacionTurno = $filaTurno->extras['observacion'] ?? ($valores['observacion_
                         </tr>
                         <tr>
                             <td><strong>Fecha</strong></td>
-                            <td style="color:#000000;">{{ $valores['fecha_cuidado'] ?? now()->format('Y-m-d') }}</td>
+                            <td style="color:#000000;">{{ $texto($valores['fecha_cuidado'] ?? null, now()->format('Y-m-d')) }}</td>
                         </tr>
                         <tr>
                             <td><strong>Página</strong></td>
@@ -202,14 +233,14 @@ $observacionTurno = $filaTurno->extras['observacion'] ?? ($valores['observacion_
     <h3>TURNO Y CONFIRMACIÓN DEL SERVICIO</h3>
     <table>
         <tr>
-            <td><strong class="label">Turno:</strong> {{ $etiquetasTurno[$tipoTurno] ?? ($tipoTurno ?? 'N/A') }}</td>
-            <td><strong class="label">Fecha:</strong> {{ $valores['fecha_cuidado'] ?? 'N/A' }}</td>
-            <td><strong class="label">Hora:</strong> {{ $valores['hora_cuidado'] ?? 'N/A' }}</td>
+            <td><strong class="label">Turno:</strong> {{ $tipoTurnoTexto }}</td>
+            <td><strong class="label">Fecha:</strong> {{ $texto($valores['fecha_cuidado'] ?? null) }}</td>
+            <td><strong class="label">Hora:</strong> {{ $texto($valores['hora_cuidado'] ?? null) }}</td>
         </tr>
         <tr>
             <td colspan="3">
                 <strong class="label">Confirmación del servicio:</strong>
-                {{ $etiquetasConfirmacion[$confirmacionTurno] ?? ($confirmacionTurno ?? 'N/A') }}
+                {{ $confirmacionTurnoTexto }}
             </td>
         </tr>
     </table>
@@ -232,7 +263,7 @@ $observacionTurno = $filaTurno->extras['observacion'] ?? ($valores['observacion_
         @endforelse
         @if(!empty($valores['cuidados_observacion']))
         <tr>
-            <td colspan="2"><strong class="label">Observación:</strong> {{ $valores['cuidados_observacion'] }}</td>
+            <td colspan="2"><strong class="label">Observación:</strong> {{ $texto($valores['cuidados_observacion']) }}</td>
         </tr>
         @endif
     </table>
@@ -259,7 +290,7 @@ $observacionTurno = $filaTurno->extras['observacion'] ?? ($valores['observacion_
     <h3>OBSERVACIÓN DEL CUIDADOR</h3>
     <table>
         <tr>
-            <td>{{ $observacionTurno ?? $analisis->observacion ?? 'Sin observaciones' }}</td>
+            <td>{{ $texto($observacionTurno ?? $analisis->observacion ?? null, 'Sin observaciones') }}</td>
         </tr>
     </table>
 
