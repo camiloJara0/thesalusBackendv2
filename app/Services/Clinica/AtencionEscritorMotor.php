@@ -95,7 +95,7 @@ class AtencionEscritorMotor
 
         // SEGURIDAD DE AUTORÍA: la cita debe estar asignada al profesional que
         // registra (Admin/SuperAdmin pasan sin restricción).
-        if ($datos['id_cita'] && !Acceso::puedeAtenderCita((int) $datos['id_cita'], $pacienteId)) {
+        if (!empty($datos['id_cita']) && !Acceso::puedeAtenderCita((int) $datos['id_cita'], $pacienteId)) {
             return ['error' => ['La cita no está asignada a usted; no puede registrar en ella', 403]];
         }
 
@@ -372,6 +372,12 @@ class AtencionEscritorMotor
             $fecha = $valores['fecha_nota'] ?? $valores['fecha_terapia'] ?? $valores['fecha_cuidado'] ?? $valores['fecha_herida'] ?? null;
             $hora = $valores['hora_nota'] ?? $valores['hora_terapia'] ?? null;
 
+            // Borradores de plantillas LEGACY (Terapia/Nota): el frontend guarda
+            // el espejo del formulario en valores._legacy (fecha/hora anidadas)
+            $legacy = $valores['_legacy'] ?? [];
+            $fecha ??= $legacy['Terapia']['fecha'] ?? $legacy['Nota']['fecha_nota'] ?? null;
+            $hora ??= $legacy['Terapia']['hora'] ?? $legacy['Nota']['hora_nota'] ?? null;
+
             // Diagnósticos se conservan dentro de valores._borrador para
             // pre-llenar el formulario al editar (se reenvían al finalizar).
             $valoresBorrador = array_diff_key($valores, array_flip(['id_profesional']));
@@ -387,7 +393,10 @@ class AtencionEscritorMotor
             if ($borrador) {
                 // EDITAR borrador existente (solo el creador llegó hasta aquí)
                 $borrador->fill([
-                    'id_servicio' => $datos['id_servicio'],
+                    // id_servicio apunta al catálogo `servicios` (ServicioClinico);
+                    // el frontend envía el id LEGACY (`servicio`), que ya fue
+                    // resuelto arriba en $servicioClinico.
+                    'id_servicio' => $servicioClinico->id,
                     'id_plantilla_version' => $servicioClinico->id_plantilla_version_actual,
                     'id_cita' => $datos['id_cita'] ?? $borrador->id_cita,
                     'fecha_atencion' => $fecha,
@@ -406,7 +415,8 @@ class AtencionEscritorMotor
                     'id_historia' => $historia->id,
                     'id_paciente' => $pacienteId,
                     'id_profesional' => $idProfesional,
-                    'id_servicio' => $datos['id_servicio'],
+                    // Catálogo `servicios` (ServicioClinico), no el id legacy
+                    'id_servicio' => $servicioClinico->id,
                     'id_plantilla_version' => $servicioClinico->id_plantilla_version_actual,
                     'id_cita' => $datos['id_cita'] ?? null,
                     'fecha_atencion' => $fecha,

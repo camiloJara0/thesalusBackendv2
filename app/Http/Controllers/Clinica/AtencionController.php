@@ -187,9 +187,45 @@ class AtencionController extends Controller
     }
 
     /**
-     * MOTOR DE ESCRITURA (registro clínico vía plantilla dinámica).
+     * ANULAR BORRADOR: usado al FINALIZAR un borrador de plantilla legacy
+     * (Terapia/Nota) por el flujo normal de registrarHistoria, que no conoce
+     * el borrador: el front anula el borrador tras el registro exitoso para
+     * que no queden duplicados en el listado de borradores.
+     * Solo el creador (Profesional) o Admin/SuperAdmin.
+     */
+    public function anularBorrador(Request $request, $id)
+    {
+        $atencion = \App\Models\Atencion::where('estado', 'borrador')
+            ->whereNull('id_analisis')
+            ->find($id);
+
+        if (!$atencion) {
+            return response()->json(['success' => false, 'message' => 'Borrador no encontrado'], 404);
+        }
+
+        if ($request->user()->rol === 'Profesional'
+            && (int) $atencion->created_by !== (int) $request->user()->id) {
+            return response()->json(['success' => false, 'message' => 'Solo el profesional que creó el borrador puede anularlo'], 403);
+        }
+
+        \DB::transaction(function () use ($atencion) {
+            $atencion->estado = 'anulado';
+            $atencion->save();
+            $atencion->delete();
+        });
+
+        \App\Support\Audit::log('atencion.motor.borrador_anulado', [
+            'modelo' => 'atenciones', 'modelo_id' => (int) $id,
+            'descripcion' => 'Borrador anulado al finalizar el registro',
+        ]);
+
+        return response()->json(['success' => true], 200);
+    }
+
+    /**
+     * MOTOR DE ESCRITURA (registro cl��nico v��a plantilla dinǭmica).
      * Delega en AtencionEscritorMotor: valida contra la plantilla vigente del
-     * servicio, escribe el espejo legacy y replica al modelo híbrido.
+     * servicio, escribe el espejo legacy y replica al modelo h��brido.
      */
     public function guardar(Request $request)
     {

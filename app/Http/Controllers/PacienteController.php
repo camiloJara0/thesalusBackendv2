@@ -428,8 +428,10 @@ class PacienteController extends Controller
             $informacionUser = InformacionUser::create([
                 'name' => $info['name'],
                 'No_document' => $info['No_document'],
-                'type_doc' => $info['type_doc'],
-                'celular' => $info['celular'],
+                // Registro rápido: type_doc con valor por defecto, contacto
+                // y datos clínicos opcionales (columnas nullable)
+                'type_doc' => $info['type_doc'] ?? 'CC',
+                'celular' => $info['celular'] ?? null,
                 'telefono' => $info['telefono'] ?? null,
                 'nacimiento' => $info['nacimiento'] ?? null,
                 'direccion' => $info['direccion'] ?? null,

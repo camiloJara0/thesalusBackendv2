@@ -3,6 +3,8 @@
 namespace App\Http\Controllers;
 
 use App\Models\Analisis;
+use App\Models\Atencion;
+use App\Models\Examen_fisico;
 use App\Http\Requests\StoreAnalisisRequest;
 use App\Http\Requests\UpdateAnalisisRequest;
 use Illuminate\Support\Facades\DB;
@@ -89,6 +91,14 @@ class AnalisisController extends Controller
     {
         $analisis = Analisis::where('id', $request->id)->first();
         if($analisis){
+            // Valores previos de la atención: base del merge extendido (la
+            // doble escritura reconstruye `valores` desde el legacy y las
+            // claves no replicadas del motor se perderían)
+            $previos = Atencion::where('id_analisis', $analisis->id)->value('valores');
+            $valoresPrevios = is_array($previos)
+                ? $previos
+                : (json_decode((string) ($previos ?? 'null'), true) ?: []);
+
             $analisis->analisis = $request->analisis;
             $analisis->observacion = $request->observacion;
             $analisis->motivo = $request->motivo;
@@ -98,6 +108,12 @@ class AnalisisController extends Controller
 
             // FASE 3: doble escritura (sincronización con diff de revisión)
             app(AtencionEscritor::class)->replicar($analisis->id, 'sincronizar');
+
+            // Actualización extendida del formulario de actualizar: campos
+            // propios de la plantilla (valores JSON), fecha/hora de registro
+            // y examen físico. VA DESPUÉS del replicar: la doble escritura
+            // reconstruye `valores` desde el legacy y sobrescribiría estos cambios.
+            $this->sincronizarAtencion($analisis->id, $request, $valoresPrevios);
         }
 
         // Respuesta
@@ -106,6 +122,87 @@ class AnalisisController extends Controller
             'message' => 'Análisis actualizado exitosamente.',
             'data' => $analisis
         ], 200);
+    }
+
+    /**
+     * Sincroniza en la atención (modelo híbrido) los campos editables del
+     * formulario de ACTUALIZAR: `valores_plantilla` (JSON de atenciones.valores,
+     * con claves aplanadas `grupo__sub` que se re-ensamblan anidadas) y el
+     * examen físico (tabla examen_fisicos). La fecha/hora del registro se
+     * espeja desde las claves canónicas (fecha_cuidado/fecha_valoracion/
+     * fecha_registro) al columns fecha_atencion/hora_atencion.
+     */
+    private function sincronizarAtencion(int $idAnalisis, Request $request, array $valoresPrevios = []): void
+    {
+        try {
+            $atencion = Atencion::where('id_analisis', $idAnalisis)
+                ->where('estado', 'final')
+                ->first();
+
+            if (!$atencion) {
+                return;
+            }
+
+            $extra = $request->input('valores_plantilla');
+            $examen = $request->input('ExamenFisico');
+
+            if (!is_array($extra) && !is_array($examen)) {
+                return;
+            }
+
+            // Base: valores previos del registro (conserva claves del motor
+            // que la reconstrucción del legacy no replica)
+            $valores = $valoresPrevios ?: ($atencion->valores ?? []);
+
+            if (is_array($extra)) {
+                foreach ($extra as $clave => $valor) {
+                    if (is_string($clave) && str_contains($clave, '__')) {
+                        [$grupo, $sub] = explode('__', $clave, 2);
+                        $valores[$grupo] = is_array($valores[$grupo] ?? null) ? $valores[$grupo] : [];
+                        $valores[$grupo][$sub] = $valor;
+                    } else {
+                        $valores[$clave] = $valor;
+                    }
+                }
+            }
+
+            $atencion->valores = $valores;
+
+            // Fecha/hora del registro: claves canónicas (prioridad FechaRegistro)
+            foreach (['fecha_cuidado', 'fecha_valoracion', 'fecha_registro'] as $clave) {
+                if (!empty($valores[$clave])) {
+                    $atencion->fecha_atencion = $valores[$clave];
+                    if (!empty($valores['hora_' . ($clave === 'fecha_cuidado' ? 'cuidado' : ($clave === 'fecha_valoracion' ? 'valoracion' : 'registro'))])) {
+                        $atencion->hora_atencion = $valores['hora_cuidado']
+                            ?? $valores['hora_valoracion']
+                            ?? $valores['hora_registro'];
+                    }
+                    break;
+                }
+            }
+
+            $atencion->save();
+
+            // Examen físico (tabla legacy, espejo del motor)
+            if (is_array($examen)) {
+                $registro = Examen_fisico::where('id_analisis', $idAnalisis)->first();
+                if ($registro) {
+                    $registro->peso = $examen['peso'] ?? $registro->peso;
+                    $registro->altura = $examen['altura'] ?? $registro->altura;
+                    $registro->otros = $examen['otros'] ?? $registro->otros;
+                    if (!empty($examen['signosVitales'])) {
+                        $registro->signosVitales = $examen['signosVitales'];
+                    }
+                    $registro->save();
+                }
+            }
+        } catch (\Throwable $e) {
+            // No rompe la actualización legacy si la sincronización híbrida falla
+            Log::warning('sincronizarAtencion falló (actualización de análisis)', [
+                'id_analisis' => $idAnalisis,
+                'error' => $e->getMessage(),
+            ]);
+        }
     }
 
     /**

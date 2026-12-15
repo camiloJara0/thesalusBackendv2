@@ -15,13 +15,13 @@ class StorePacienteRequest extends FormRequest
     {
         return [
             // Registro rápido (Bahmni-style): obligatorios solo nombre,
-            // documento, EPS y contacto. El resto se completa después
-            // desde Pacientes (columnas informacion_users son nullable).
+            // documento y EPS. Contacto y resto son opcionales (columnas de
+            // informacion_users nullable; type_doc tiene valor por defecto).
             'info_usuario.name' => 'required|string|max:255',
             'info_usuario.No_document' => 'required|integer',
-            'info_usuario.type_doc' => 'required|string|max:50',
-            'info_usuario.celular' => 'required|integer',
-            'info_usuario.telefono' => 'nullable|integer',
+            'info_usuario.type_doc' => 'nullable|string|max:50',
+            'info_usuario.celular' => 'nullable|string|max:20',
+            'info_usuario.telefono' => 'nullable|string|max:20',
             'info_usuario.nacimiento' => 'nullable|date',
             'info_usuario.direccion' => 'nullable|string|max:255',
             'info_usuario.municipio' => 'nullable|string|max:100',
@@ -41,19 +41,8 @@ class StorePacienteRequest extends FormRequest
         return [
             'info_usuario.name.required' => 'El nombre del paciente es obligatorio.',
             'info_usuario.No_document.required' => 'El número de documento es obligatorio.',
-            'info_usuario.type_doc.required' => 'El tipo de documento es obligatorio.',
-            'info_usuario.celular.required' => 'El celular es obligatorio.',
-            'info_usuario.nacimiento.required' => 'La fecha de nacimiento es obligatoria.',
-            'info_usuario.direccion.required' => 'La dirección es obligatoria.',
-            'info_usuario.municipio.required' => 'El municipio es obligatorio.',
-            'info_usuario.departamento.required' => 'El departamento es obligatorio.',
-            'info_usuario.barrio.required' => 'El barrio es obligatorio.',
-            'info_usuario.zona.required' => 'La zona es obligatoria.',
             'id_eps.required' => 'La EPS es obligatoria.',
             'id_eps.exists' => 'La EPS seleccionada no es válida.',
-            'genero.required' => 'El género es obligatorio.',
-            'sexo.required' => 'El sexo es obligatorio.',
-            'regimen.required' => 'El régimen es obligatorio.',
         ];
     }
 }

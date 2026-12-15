@@ -186,6 +186,8 @@ Route::middleware(['auth:sanctum', 'check.token.expiration'])->group(function ()
         Route::post('/v1/atenciones/guardar', [AtencionController::class, 'guardar'])->middleware('throttle:30,1');
         // Borradores de atenciones (estado 'borrador' sin id_analisis; visibles solo a su autor)
         Route::get('/v1/atenciones/borradores', [AtencionController::class, 'borradores']);
+        // Anular borrador (al finalizar un borrador legacy por registrarHistoria)
+        Route::post('/v1/atenciones/{id}/anular', [AtencionController::class, 'anularBorrador'])->middleware('throttle:30,1');
         // DefiniciÃ³n vigente de la plantilla de un servicio (formularios dinÃ¡micos)
         Route::get('/v1/atenciones/plantilla/servicio/{idServicio}', [PlantillaController::class, 'porServicio']);
 
